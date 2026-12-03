@@ -177,10 +177,11 @@ The retry then sends the deleted token, and GitLab rejects it.
 In that case, confirm that the runner is gone in GitLab.
 Then rerun with `--keep-gitlab`.
 Removal can also stop after it removes a CA copy and before the trust refresh.
-Before it removes a copy, it writes the trust marker `.trust.pending` in the instance config directory.
+Before it removes a copy, it writes `.trust.pending` if the Runner UID owns the instance config directory.
 While other instance state remains, the retry refreshes trust when a CA copy or the trust marker remains, or when the declaration names the CA.
 A retry that prints `unchanged` does no refresh.
-Without the instance config directory, run `trust extract-compat` by hand after an interrupted removal.
+After an interrupted removal, check that the instance config directory exists and the Runner UID owns it.
+If either check fails, run `trust extract-compat` by hand.
 With the account gone, removal deletes a leftover group only when its GID equals the declared UID.
 It refuses another leftover group, and a group with members.
 Inspect that group.
