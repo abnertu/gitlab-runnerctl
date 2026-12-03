@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.5 (2026-12-03)
+
+### Documentation
+
+- **removal**: Clarify manual trust recovery
+
 ## 0.4.4 (2026-12-03)
 
 ### Fixes
