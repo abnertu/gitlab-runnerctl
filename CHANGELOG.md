@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.4 (2026-12-03)
+
+### Fixes
+
+- **removal**: Refresh trust on a retry after an interrupted CA removal
+
 ## 0.4.3 (2026-11-17)
 
 ### Fixes
