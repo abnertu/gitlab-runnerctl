@@ -638,7 +638,7 @@ class RemovalTests(unittest.TestCase):
         # The declaration drops the CA, so only the marker asks for the refresh.
         f = host.f
         f.input.write_text(f.input.read_text().replace('ca_certificate = "public.crt"', ""))
-        self.assertIsNone(load_instances([f.input])["frontend"]["gitlab"].get("ca_certificate"))
+        self.assertIsNone(load_instances([f.input])["frontend"]["gitlab"]["caCertificate"])
         marker = host.config.parent / ".trust.pending"
         plan, _ = f.invoke("plan", json_output=False)
         self.assertIn(f"resume pending operation {marker}", plan)
