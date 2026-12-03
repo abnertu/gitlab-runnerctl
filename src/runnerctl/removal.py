@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from nix_adapter import (
+    atomic_write,
     inspect_subordinate_range,
     remove_managed_file,
     remove_subordinate_range,
@@ -456,10 +457,28 @@ def _delete_runner(observed: _Observation) -> None:
 
 
 def _remove_trust(observed: _Observation) -> None:
+    marker = _mark_trust(observed) if observed.copies else None
     for path in observed.copies:
         remove_managed_file(path)
     if observed.trust:
         operations.run([observed.platform["trust"], "extract-compat"], public=True)
+    if marker is not None:
+        remove_managed_file(marker)
+
+
+def _mark_trust(observed: _Observation) -> Path | None:
+    """Record the trust refresh before a CA copy goes away.
+
+    A retry that finds the marker refreshes trust, even after the declaration
+    drops the CA. Without a config directory of the instance, write none.
+    """
+    directory = observed.config.parent
+    info = inspection.path_info(directory)
+    if info is None or not stat.S_ISDIR(info.st_mode) or info.st_uid != observed.uid:
+        return None
+    marker = directory / ".trust.pending"
+    atomic_write(marker, "pending\n", mode=0o600, uid=info.st_uid, gid=info.st_gid)
+    return marker
 
 
 def _remove_allocations(observed: _Observation) -> None:

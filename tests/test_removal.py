@@ -630,6 +630,24 @@ class RemovalTests(unittest.TestCase):
         self.assertIn("trust", host.tools())
         host.assert_absent()
 
+    def test_a_retry_refreshes_trust_after_an_interrupted_ca_removal(self):
+        host = self.host(certificates=True)
+        host.failing = {"trust"}
+        host.invoke("--yes", expected=1)
+        self.assertFalse(any(path.exists() for path in host.copies))
+        # The declaration drops the CA, so only the marker asks for the refresh.
+        f = host.f
+        f.input.write_text(f.input.read_text().replace('ca_certificate = "public.crt"', ""))
+        f.instance = load_instances([f.input])["frontend"]
+        marker = host.config.parent / ".trust.pending"
+        changes = inspection.inspect_policy(f.instance, host.platform, paths=host.paths)
+        self.assertIn(f"resume pending operation {marker}", [change.text for change in changes])
+        host.failing.clear()
+        host.calls.clear()
+        host.invoke("--yes")
+        self.assertIn("trust", host.tools())
+        host.assert_absent()
+
     def test_a_gitlab_url_with_a_trailing_slash_deletes_at_the_api_path(self):
         host = self.host()
         common = host.f.root / "common.toml"
