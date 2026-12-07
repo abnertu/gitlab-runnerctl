@@ -1,38 +1,85 @@
-# Record the terminal demo
+# Record the demo
 
-Use the actual configured controller on Arch Linux.
-Build `runnerctl` from the machine flake without activation.
-Authenticate with `sudo -v` in the recording terminal.
-Run from the repository root:
+[record.py](record.py) records the README GIF in a disposable Arch Linux VM.
+It needs no sudo, and it changes no account, network or service of the host.
+
+| GIF | Tape | Story |
+| --- | --- | --- |
+| `docs/assets/demo.gif` | [demo.tape](demo.tape) | Validate two instances. Plan, reconcile and inspect `frontend`. Plan again. Preview the removal. |
+
+## Record
+
+The host needs KVM, QEMU, `xorriso`, OpenSSH, curl, Git, `script` from util-linux and Nix.
+[VHS](https://github.com/charmbracelet/vhs) and ffmpeg come from the nixpkgs revision that `flake.lock` pins.
+
+1. Commit the recorder, the tape and `guest/`. Push the commit to `main`.
+2. Run the recorder from the repository root:
+
+   ```bash
+   nix shell --inputs-from . nixpkgs#vhs nixpkgs#ffmpeg -c python3 docs/assets/demo/record.py
+   ```
+
+3. Inspect the first, the middle and the last frame of the GIF.
+4. Commit the GIF. Write `Recorded from commit <sha>.` in the commit body, with the commit that the recorder printed.
+
+Never run the recorder automatically.
+
+| Option | Effect |
+| --- | --- |
+| `--out DIR` | Also copy the GIF, the transcript and the status file to `DIR`. |
+| `--rehearse` | Record a commit that is not on `origin/main` into `--out`. Publish nothing. |
+
+## What a run does
+
+1. It stops unless the worktree is clean and `HEAD` is an ancestor of `origin/main`.
+2. It builds the base disk when that disk is absent.
+3. It boots a new copy-on-write disk over the base, with 4 GiB of memory and user-mode networking.
+4. It runs the hidden setup.
+5. It runs the tape in VHS. ffmpeg reduces the GIF to 8 frames each second and 32 colors.
+6. It stops the VM and deletes the disk.
+7. It runs the gates. Then it replaces the GIF.
+
+The base disk is the official Arch Linux cloud image with current packages, Podman and aardvark-dns.
+The recorder checks the downloaded image against its published SHA-256.
+cloud-init creates the account `demo` on the host `demo`, with a throwaway SSH key.
+The image, the base disk and the key stay in `$XDG_CACHE_HOME/gitlab-runnerctl-demo` after a run.
+Remove that directory to start from a new image:
 
 ```bash
-nix shell github:NixOS/nixpkgs/4fe25e12eb9f4c744966dd3de5a05246cf098601#asciinema-agg -c python3 docs/assets/demo/record.py \
-  --command /path/to/configured/bin/runnerctl --instance frontend --instance dotnet
+rm -r "${XDG_CACHE_HOME:-$HOME/.cache}/gitlab-runnerctl-demo"
 ```
 
-The recorder runs the configured controller's version, validation and read-only plans.
-The included GIF shows a development build of gitlab-runnerctl 0.3.0 with the machine's actual frontend and dotnet declarations.
-Plans report proposed changes; runtime checks remain deferred.
-Registration contents stay unread.
+The hidden setup runs [guest/setup.sh](guest/setup.sh) as root in the guest:
 
-For explicitly authorized credential files, use `--sudo-password-file /path/to/credential`.
-The recorder connects that file descriptor directly to native sudo before capturing output.
-It never reads credential bytes into Python or recording data.
-Authentication and noninteractive plans must share the same terminal.
-Expired authorization or a failed command rejects the recording.
+1. It installs runnerctl of the recorded commit into a virtual environment, with the nix-adapter revision of `flake.lock`.
+2. It creates a throwaway CA and a server certificate for `gitlab.demo.test`.
+3. It starts [guest/health.py](guest/health.py), which answers each HTTPS GET on the loopback address with 200.
+4. It copies the CA certificate and the declarations of `guest/` to `/etc/runnerctl`.
 
-The recorder captures actual stdout and stderr in memory.
-The [filter](redact.py) removes personal identifiers before logging or rendering.
-Unsupported controls, invalid text and oversized output reject the recording.
-The filter covers account names, hostnames, home paths, email addresses, endpoints and private addresses.
-Review other identifying information manually.
+## Limits of the recording
 
-[agg](https://github.com/asciinema/agg) renders the sanitized transcript with a neutral prompt.
-Timing is edited for readability; command output stays unchanged except for redaction.
-No native commands or machine observations are substituted.
-The recorder replaces `docs/assets/demo.gif` only after every command and rendering step succeeds.
-Temporary transcripts are removed on exit.
+- No GitLab exists in the guest, and no registration runs. The status shows `registration=absent`.
+- The health endpoint stands in for the GitLab sign-in page. It is a real HTTPS server with a real certificate chain.
+- `reconcile` pulls the manager image from Docker Hub during the recording. Its duration depends on the network.
+- The session defines the alias `rc` on camera, so each later command stays short.
 
-Inspect the beginning, middle and end frames before committing the GIF.
-Check complete output, personal identifiers, duration and looping.
-Never run recording automatically.
+## Gates
+
+The first, hidden line of the tape enters the guest over SSH under `script`.
+The transcript is a file on the host. The session writes one status line for each command.
+A gate that fails publishes nothing.
+
+- **Tape.** The hidden entry line comes first. Each visible typed line is a command of the story in `record.py`.
+- **Statuses.** Each command ended with its expected status. Only the removal preview fails, with status 1.
+- **Story.** The transcript holds each command with its expected output. The first plan lists 18 changes, the second none.
+- **Identifiers.** The transcript, without terminal controls, holds none of the patterns below.
+- **Budget.** The GIF is 1200x600, at most 45 seconds and at most 2 MB.
+
+The identifier gate searches for these patterns, with the account and the hostname of the maintainer:
+
+- `-dirty`
+- `/home/<account>` and `C:\Users\<account>`
+- `<account>@` and `@<hostname>`
+- An email address other than `git@<host>`
+
+It has no exception list.

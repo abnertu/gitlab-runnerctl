@@ -1,0 +1,7 @@
+# Shared settings of the demo instances. The hostname resolves only in the guest.
+provider = "gitlab"
+
+[gitlab]
+url = "https://gitlab.demo.test"
+health_url = "https://gitlab.demo.test/users/sign_in"
+ca_certificate = "ca.crt"
