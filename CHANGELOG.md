@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.6 (2026-12-09)
+
+### Fixes
+
+- **ca**: Remove the registry certificate directory on withdrawal
+
+### Documentation
+
+- **license**: License the project under GPL-3.0
+- **demo**: Record the demo in a disposable VM
+- Show a reconcile in the demo and split the README into guides
+
 ## 0.4.5 (2026-12-03)
 
 ### Documentation
