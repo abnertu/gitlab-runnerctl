@@ -289,7 +289,9 @@ class RetirementCliTests(unittest.TestCase):
             raise operations.RunnerError("synthetic trust failure")
         return subprocess.CompletedProcess(argv, 0, "", "")
 
-    def add_certificates(self):
+    def add_certificates(self, *, created=False):
+        """Install the CA; `created` installs it through `reconcile_ca`, which records the
+        registry directory."""
         source = self.f.root / "public.crt"
         source.write_text("fixture public certificate\n")
         self.f.input.write_text(
@@ -303,10 +305,28 @@ class RetirementCliTests(unittest.TestCase):
         )
         for name in ("manager_ca", "system_ca", "registry_ca"):
             policy = policies[name]
-            self.f.owned(policy.path.parent, mode=0o700 if policy.uid else 0o755)
-            self.f.owned(policy.path, policy.content.encode(), policy.mode)
             if policy.uid == 0:
                 self.root_owned |= {policy.path, policy.path.parent}
+            if not created:
+                self.f.owned(policy.path.parent, mode=0o700 if policy.uid else 0o755)
+                self.f.owned(policy.path, policy.content.encode(), policy.mode)
+        self.directory = policies["registry_ca"].path.parent
+        self.record = operations.registry_record(self.directory)
+        if created:
+            self.root_owned.add(self.record)
+            write = operations.atomic_write
+
+            def write_as_test_user(path, content, **kwargs):
+                return write(path, content, **{**kwargs, "uid": os.getuid(), "gid": os.getgid()})
+
+            with (
+                mock.patch.object(os, "fchown"),
+                mock.patch.object(operations, "atomic_write", side_effect=write_as_test_user),
+                mock.patch.object(operations, "run"),
+            ):
+                operations.reconcile_ca(
+                    self.f.instance, self.f.entry, self.f.private.parent, self.f.platform
+                )
         self.preserved = self.retained()
         return policies
 
@@ -324,6 +344,23 @@ class RetirementCliTests(unittest.TestCase):
         self.assertIn("unchanged", output)
         self.assertEqual(self.f.snapshot(), before)
         self.assertFalse(any(call[1:2] in [("stop",), ("daemon-reload",)] for call in self.calls))
+        self.assert_retained()
+
+    def test_purge_removes_the_registry_directory_that_reconcile_created(self):
+        self.add_certificates(created=True)
+        self.assertTrue(self.record.is_file())
+        self.f.invoke("purge")
+        self.assertFalse(self.directory.exists())
+        self.assertFalse(self.pending.exists())
+        self.assert_retained()
+
+    def test_purge_keeps_a_registry_directory_with_an_operator_file(self):
+        self.add_certificates(created=True)
+        kept = self.directory / "operator.conf"
+        self.f.owned(kept, b"kept fixture content\n", 0o644)
+        self.f.invoke("purge")
+        self.assertEqual(sorted(self.directory.iterdir()), sorted([self.record, kept]))
+        self.assertEqual(kept.read_bytes(), b"kept fixture content\n")
         self.assert_retained()
 
     def retire_waiting_unit(self, substate, stopped="inactive"):

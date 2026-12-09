@@ -79,6 +79,8 @@ class _Observation:
     allocations: dict[Path, dict[str, int]]
     linger: Path | None
     copies: list[Path]
+    registry: list[operations.RegistryWithdrawal]
+    blockers: list[Path]
     registration: Literal["present", "absent", "invalid"]
     metadata: dict[str, str] = field(repr=False)
     trust: bool
@@ -98,6 +100,8 @@ class _Observation:
             or self.allocations
             or self.linger is not None
             or self.copies
+            or self.registry
+            or self.blockers
         )
 
 
@@ -174,6 +178,10 @@ def _allocations(account: dict[str, Any], paths: HostPaths) -> dict[Path, dict[s
     return found
 
 
+def _registry_copy(instance: dict[str, Any], platform: dict[str, str]) -> Path:
+    return _copy_paths(instance, platform)[1]
+
+
 def _copy_paths(instance: dict[str, Any], platform: dict[str, str]) -> list[Path]:
     name = f"runnerctl-{instance['runner']['serviceName']}.crt"
     return [
@@ -207,11 +215,18 @@ def _observe(instance: dict[str, Any], platform: dict[str, str], paths: HostPath
     lingering = inspection.file_info(linger, 0) is not None
     _mounted(paths, home)
     copies = [path for path in _copy_paths(instance, platform) if inspection.file_info(path, 0)]
+    copy = _registry_copy(instance, platform)
+    registry = operations.registry_withdrawals(copy.parent, copy)
+    blockers = operations.registry_blockers(copy.parent, copy)
     registration, metadata = _registration(directory / "config.toml", uid)
     markers = [
         inspection.file_info(directory / name, uid) is not None
         for name in (".trust.pending", ".purge.pending")
     ]
+    # A leftover registry directory alone needs no trust refresh.
+    others = bool(
+        entry is not None or group is not None or home_present or allocations or lingering
+    )
     return _Observation(
         instance,
         platform,
@@ -226,9 +241,11 @@ def _observe(instance: dict[str, Any], platform: dict[str, str], paths: HostPath
         allocations,
         linger if lingering else None,
         copies,
+        registry,
+        blockers,
         registration,
         metadata,
-        bool(copies or any(markers) or instance["gitlab"].get("caCertificate")),
+        bool(copies or any(markers) or (others and instance["gitlab"].get("caCertificate"))),
     )
 
 
@@ -278,6 +295,9 @@ def _items(observed: _Observation, *, keep_gitlab: bool) -> list[str]:
         items.append(f"delete GitLab runner {observed.metadata.get('id', '(ID unknown)')}")
         items.append(f"delete config {observed.config}")
     items.extend(f"remove CA copy {path}" for path in observed.copies)
+    for withdrawal in observed.registry:
+        items.extend(withdrawal.items())
+    items.extend(f"keep {_blocked(path)}" for path in observed.blockers)
     if observed.trust:
         items.append("refresh host trust")
     items.extend(
@@ -464,6 +484,10 @@ def _remove_trust(observed: _Observation) -> None:
         operations.run([observed.platform["trust"], "extract-compat"], public=True)
     if marker is not None:
         remove_managed_file(marker)
+    # After the refresh, so a failed rmdir never leaves trust stale.
+    operations.withdraw_registry_directory(
+        _registry_copy(observed.instance, observed.platform).parent
+    )
 
 
 def _mark_trust(observed: _Observation) -> Path | None:
@@ -516,6 +540,13 @@ def _remove_identity(observed: _Observation) -> None:
         )
 
 
+def _blocked(temporary: Path) -> str:
+    return (
+        f"registry certificate directory {temporary.parent}:"
+        f" temporary file {temporary} blocks its removal"
+    )
+
+
 def _verify(observed: _Observation) -> None:
     after = _observe(observed.instance, observed.platform, observed.paths)
     remaining = {
@@ -526,6 +557,9 @@ def _verify(observed: _Observation) -> None:
         f"linger {after.paths.linger / after.user}": after.linger is not None,
         "CA copy": bool(after.copies),
     }
+    remaining |= {
+        f"registry certificate directory {item.directory}": True for item in after.registry
+    } | {_blocked(path): True for path in after.blockers}
     for item, present in remaining.items():
         if present:
             raise RunnerError(f"Runner removal left {item}")

@@ -10,6 +10,7 @@ import json
 import os
 import pwd
 import re
+import shutil
 import stat
 import sys
 import tempfile
@@ -21,7 +22,7 @@ from unittest import mock
 
 from runnerctl import cli, inspection, operations
 from runnerctl.config import PLATFORMS, HostPaths, load_instances
-from runnerctl.model import render_registration_template, render_service
+from runnerctl.model import gitlab_hostname, render_registration_template, render_service
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -58,6 +59,7 @@ class InspectionCliTests(unittest.TestCase):
         self.lock_path = self.root / "runner.lock"
         self.real_lock = operations.operation_lock
         self.real_info = inspection.path_info
+        self.root_owned: set[Path] = set()
         self.command = ""
         self.present = False
         self.private = self.home / "gitlab-runner/config/config.toml"
@@ -110,8 +112,8 @@ class InspectionCliTests(unittest.TestCase):
 
     def system_info(self, path):
         info = self.real_info(path)
-        if info is not None and path in (self.paths.subuid, self.paths.subgid):
-            # Unprivileged tests simulate root-owned system allocation files.
+        if info is not None and path in (self.paths.subuid, self.paths.subgid, *self.root_owned):
+            # Unprivileged tests simulate root-owned system files.
             fields = list(info)
             fields[4] = 0
             return os.stat_result(fields)
@@ -278,6 +280,76 @@ class InspectionCliTests(unittest.TestCase):
             )
         )
         self.assertEqual(self.snapshot(), before)
+
+    def test_plan_lists_the_removal_of_a_recorded_registry_directory(self):
+        self.ready()
+        directory = Path(self.platform["containerCertsDirectory"]) / gitlab_hostname(self.instance)
+        record = operations.registry_record(directory)
+        directory.mkdir(parents=True)
+        record.write_text("fixture record\n")
+        self.root_owned |= {directory, record}
+        before = self.snapshot()
+        output, _ = self.invoke("plan")
+        self.assertIn(
+            {"kind": "~", "text": f"remove registry certificate directory {directory}"},
+            json.loads(output),
+        )
+        self.assertEqual(self.snapshot(), before)
+
+    def recorded_directory(self, *names):
+        """A root-owned registry directory with its record and `names`."""
+        directory = Path(self.platform["containerCertsDirectory"]) / gitlab_hostname(self.instance)
+        record = operations.registry_record(directory)
+        directory.mkdir(parents=True)
+        record.write_text("fixture record\n")
+        self.root_owned |= {directory, record}
+        for name in names:
+            (directory / name).write_text("fixture content\n")
+            self.root_owned.add(directory / name)
+        return directory
+
+    def planned(self):
+        output, _ = self.invoke("plan")
+        return json.loads(output)
+
+    def test_plan_lists_the_registry_directory_while_the_dropped_ca_copy_remains(self):
+        self.ready()
+        copy = f"runnerctl-{self.instance['runner']['serviceName']}.crt"
+        directory = self.recorded_directory(copy)
+        changes = self.planned()
+        self.assertIn(
+            {"kind": "~", "text": f"remove managed public policy {directory / copy}"}, changes
+        )
+        self.assertIn(
+            {"kind": "~", "text": f"remove registry certificate directory {directory}"}, changes
+        )
+
+    def test_plan_names_an_adapter_temporary_file_that_keeps_the_directory(self):
+        self.ready()
+        temporary = ".nix-adapter-" + "0" * 32
+        directory = self.recorded_directory(temporary)
+        changes = self.planned()
+        blocker = (
+            f"keep registry certificate directory {directory}:"
+            f" temporary file {directory / temporary} blocks its removal"
+        )
+        self.assertIn({"kind": "-", "text": blocker}, changes)
+        self.assertFalse(any(c["text"].startswith("remove registry") for c in changes))
+
+    def test_plan_tolerates_a_registry_directory_removed_during_inspection(self):
+        self.ready()
+        directory = self.recorded_directory()
+        info = self.system_info
+
+        def remove_after_inspection(path):
+            result = info(path)
+            if path == directory and result is not None:
+                shutil.rmtree(directory)
+            return result
+
+        with mock.patch.object(inspection, "path_info", side_effect=remove_after_inspection):
+            changes = self.planned()
+        self.assertFalse(any("registry certificate directory" in c["text"] for c in changes))
 
     def test_duplicate_numeric_allocation_blocks_both_preview_commands(self):
         self.ready()

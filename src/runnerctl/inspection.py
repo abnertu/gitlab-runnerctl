@@ -279,6 +279,24 @@ def _certificates(policies: dict[str, PublicPolicy]) -> list[Change]:
                 )
             )
     changes.extend(_policy_change(policy) for policy in copies)
+    if copies[0].content is None:
+        # Local import: operations imports this module.
+        from .operations import registry_blockers, registry_withdrawals
+
+        registry = policies["registry_ca"].path
+        changes.extend(
+            Change("~", item)
+            for withdrawal in registry_withdrawals(registry.parent, registry)
+            for item in withdrawal.items()
+        )
+        changes.extend(
+            Change(
+                "-",
+                f"keep registry certificate directory {path.parent}:"
+                f" temporary file {path} blocks its removal",
+            )
+            for path in registry_blockers(registry.parent, registry)
+        )
     return changes
 
 

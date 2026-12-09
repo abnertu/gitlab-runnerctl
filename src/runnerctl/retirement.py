@@ -484,6 +484,7 @@ def _retire(context: _Context, intent: RetirementIntent) -> None:
                 intent["trust"] = True
                 _write_intent(context, intent)
             remove_managed_file(policy.path)
+    operations.withdraw_registry_directory(context.policies["registry_ca"].path.parent)
     operations.user_systemctl(context.entry, context.platform, "daemon-reload")
     if intent["trust"]:
         operations.run([context.platform["trust"], "extract-compat"], public=True)

@@ -6,6 +6,7 @@
 
 Run `purge <instance>` to stop declared services and retire their matching public policy.
 It removes the user unit, enablement links, registration template and declared CA copies.
+It also removes the [registry certificate directory](#registry-certificate-directory) when the rule allows it.
 It retains accounts, subordinate allocations, images, cache, volumes and the complete runtime configuration.
 
 Stopping the active service can remove its disposable manager through the existing unit commands.
@@ -33,6 +34,7 @@ A repeated purge checks the retired runtime state and reports `unchanged`.
 
 Run `remove <instance>` to preview the complete removal of an instance.
 The preview lists each removal item, changes nothing and exits with status 1.
+It lists `remove registry certificate directory <path>` only when removal will remove that directory.
 Run `remove <instance> --yes` to remove the instance.
 It prints `<instance>: removed`, or `<instance>: unchanged` when nothing remains.
 Removal does these steps in order:
@@ -40,7 +42,7 @@ Removal does these steps in order:
 1. It disables linger, stops the user manager and terminates the sessions of the account.
 2. It kills every process of the Runner UID and its sub-UID range, including running containers.
 3. It deletes the runner in GitLab, and then deletes `config.toml`.
-4. It removes the declared CA copies and refreshes host trust.
+4. It removes the declared CA copies and the registry certificate directory, and refreshes host trust.
 5. It removes both subordinate allocations.
 6. It deletes the account, the linger file, the group and the home.
 
@@ -68,6 +70,53 @@ Use it only after you confirm that the runner is gone in GitLab.
 Delete the instance declaration after removal.
 A later `reconcile` of a declared instance creates the account again.
 
+## Registry certificate directory
+
+A declared CA puts a copy in `<containerCertsDirectory>/<GitLab host>/`, the registry certificate directory.
+When `reconcile` creates that directory, it adds the record file `.runnerctl-created`.
+Podman reads only `*.crt`, `*.cert` and `*.key` files there, so it ignores the record.
+runnerctl removes the directory only when it created it and only its record remains.
+`reconcile` without the CA, `purge` and `remove` apply this rule.
+`plan` lists the removal.
+
+The directory stays in these cases:
+
+- it existed before `reconcile`;
+- it holds an operator file;
+- it holds the CA copy of another instance with the same GitLab host;
+- it holds a `.nix-adapter-<hex>` temporary file.
+
+Another program that uses nix-adapter can be writing such a temporary file, so runnerctl never removes it.
+The preview, `plan` and the removal error name the file that keeps the directory.
+`remove` then fails with `Runner removal left registry certificate directory <path>`.
+To recover:
+
+1. Make sure that no runnerctl, Nacre or other nix-adapter run is active.
+2. Delete the temporary file that the message names.
+3. Run the command again.
+
+A directory without a record stays, as from runnerctl 0.4.5 or earlier.
+Remove an empty one once with `rmdir /etc/containers/certs.d/<host>`.
+
+`reconcile` prepares the directory as `<containerCertsDirectory>/.runnerctl-staging-<GitLab host>`.
+Then it renames it into place, and refuses when the target already exists.
+Only runnerctl writes there, under its lock.
+The next `reconcile` reuses a staging directory that holds at most the record and `.nix-adapter-<hex>` temporary files.
+It deletes those temporary files.
+A withdrawal removes such a staging directory.
+`reconcile` refuses a staging directory with other content, with `unexpected registry certificate staging directory`.
+To recover:
+
+1. Inspect the staging directory.
+2. Move the other files out of it.
+3. Run `reconcile` again.
+
+On a kernel or file system without `renameat2` and `RENAME_NOREPLACE`, `reconcile` refuses to create the directory.
+It then fails with `cannot create registry certificate directory without renameat2 and RENAME_NOREPLACE: <path>`.
+A failed `rmdir` writes the record again.
+If that write also fails, the error says that the record is lost.
+Then remove the empty directory by hand with `rmdir`.
+
 ## Recover from an interrupted removal
 
 Each step is idempotent. After a failure, correct the cause. Then run `remove <instance> --yes` again.
@@ -91,6 +140,7 @@ While other instance state remains, the retry refreshes trust in each of these c
 - the declaration names the CA.
 
 A retry that prints `unchanged` does no refresh.
+A leftover registry certificate directory alone needs no refresh and no host executable.
 
 1. Check that the instance config directory exists and that the Runner UID owns it.
 2. If either check fails, run `trust extract-compat` by hand.

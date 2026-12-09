@@ -4,8 +4,11 @@
 from __future__ import annotations
 
 import copy
+import ctypes
+import errno
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -14,16 +17,18 @@ import unittest
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from nix_adapter import ensure_subordinate_range
 
-from runnerctl import cli, operations
+from runnerctl import cli, inspection, operations
 from runnerctl.config import PLATFORMS, load_instances
-from runnerctl.model import validate_instances
+from runnerctl.model import gitlab_hostname, validate_instances
 
 FIXTURES = Path(__file__).parent / "fixtures"
 INSTANCE_FILES = [FIXTURES / "frontend.toml", FIXTURES / "dotnet.toml"]
+REAL_LIBC = ctypes.CDLL(None, use_errno=True)
 
 
 class RunnerControlTests(unittest.TestCase):
@@ -746,6 +751,234 @@ class ReconcileTests(unittest.TestCase):
         self.inspect.return_value = "matches-declaration"
         with redirect_stderr(StringIO()):
             self.assertFalse(self.reconcile())
+
+    def with_ca(self) -> Path:
+        """Declare a CA; system paths look root-owned. Return the registry directory."""
+        certificate = self.root / "public.crt"
+        certificate.write_text("public certificate fixture\n")
+        self.instance["gitlab"]["caCertificate"] = str(certificate)
+        system = (
+            Path(self.platform["caAnchorDirectory"]),
+            Path(self.platform["containerCertsDirectory"]),
+        )
+        write = operations.atomic_write
+        info = inspection.path_info
+
+        def write_as_test_user(path, content, **kwargs):
+            return write(path, content, **{**kwargs, "uid": os.getuid(), "gid": os.getgid()})
+
+        def root_info(path):
+            result = info(path)
+            if (
+                result is not None
+                and path not in self.not_root
+                and any(parent in path.parents for parent in system)
+            ):
+                fields = list(result)
+                fields[4:6] = [0, 0]
+                return os.stat_result(fields)
+            return result
+
+        self.not_root: set[Path] = set()
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(mock.patch.object(operations.os, "fchown"))
+        stack.enter_context(
+            mock.patch.object(operations, "atomic_write", side_effect=write_as_test_user)
+        )
+        stack.enter_context(mock.patch.object(inspection, "path_info", side_effect=root_info))
+        return system[1] / gitlab_hostname(self.instance)
+
+    def drop_ca(self) -> None:
+        del self.instance["gitlab"]["caCertificate"]
+
+    def quiet(self) -> bool:
+        with redirect_stderr(StringIO()):
+            return self.reconcile()
+
+    def failing(self, message: str) -> None:
+        with redirect_stderr(StringIO()), self.assertRaisesRegex(operations.RunnerError, message):
+            self.reconcile()
+
+    def copy_name(self) -> str:
+        return f"runnerctl-{self.instance['runner']['serviceName']}.crt"
+
+    def staging(self, directory: Path, *names: str) -> Path:
+        """A leftover staging directory of `directory` with its record and `names`."""
+        staging = operations.registry_staging(directory)
+        staging.mkdir(parents=True)
+        operations.registry_record(staging).write_text("fixture record\n")
+        for name in names:
+            (staging / name).write_text("fixture content\n")
+        return staging
+
+    def test_dropped_ca_removes_the_registry_directory(self) -> None:
+        directory = self.with_ca()
+        self.quiet()
+        self.assertTrue(operations.registry_record(directory).is_file())
+        self.drop_ca()
+        self.assertTrue(self.quiet())
+        self.assertFalse(directory.exists())
+        self.assertFalse(self.quiet())
+        # A directory left with only its record is a change on its own.
+        directory.mkdir()
+        operations.registry_record(directory).write_text("fixture record\n")
+        self.assertTrue(self.quiet())
+        self.assertFalse(directory.exists())
+
+    def libc(self, renameat2=None):
+        """Patch the C library that the rename loads; without `renameat2`, it lacks the call."""
+        stub = SimpleNamespace() if renameat2 is None else SimpleNamespace(renameat2=renameat2)
+        return mock.patch.object(ctypes, "CDLL", return_value=stub)
+
+    def test_interrupted_registry_directory_is_finished_by_the_next_reconcile(self) -> None:
+        directory = self.with_ca()
+        staging = operations.registry_staging(directory)
+
+        def fail(*_args):
+            ctypes.set_errno(errno.EIO)
+            return -1
+
+        with self.libc(fail):
+            self.failing("cannot create registry certificate directory")
+        self.assertFalse(directory.exists())
+        self.assertEqual(
+            [path.name for path in staging.iterdir()],
+            [operations.registry_record(staging).name],
+        )
+        self.assertTrue(self.pending.exists())
+        self.quiet()
+        self.assertEqual(
+            sorted(path.name for path in directory.iterdir()),
+            sorted([operations.registry_record(directory).name, self.copy_name()]),
+        )
+        self.assertFalse(staging.exists())
+        self.assertFalse(self.pending.exists())
+
+    def test_reconcile_finishes_an_empty_staging_directory(self) -> None:
+        directory = self.with_ca()
+        staging = operations.registry_staging(directory)
+        staging.mkdir(parents=True)
+        self.quiet()
+        self.assertTrue(operations.registry_record(directory).is_file())
+        self.assertFalse(staging.exists())
+
+    def test_creation_refuses_a_staging_temporary_name_that_is_not_a_root_file(self) -> None:
+        directory = self.with_ca()
+        name = ".nix-adapter-" + "0" * 32
+        for kind in ("foreign file", "directory"):
+            with self.subTest(kind=kind):
+                staging = operations.registry_staging(directory)
+                shutil.rmtree(staging, ignore_errors=True)
+                staging.mkdir(parents=True)
+                if kind == "directory":
+                    (staging / name).mkdir()
+                else:
+                    (staging / name).write_text("foreign fixture content\n")
+                    self.not_root.add(staging / name)
+                self.failing("unexpected registry certificate staging directory")
+                self.assertTrue((staging / name).exists())
+                self.assertFalse(directory.exists())
+
+    def test_dropped_ca_keeps_a_registry_directory_with_an_operator_file(self) -> None:
+        directory = self.with_ca()
+        self.quiet()
+        kept = directory / "operator.conf"
+        kept.write_text("kept fixture content\n")
+        self.drop_ca()
+        self.quiet()
+        self.assertEqual(
+            sorted(directory.iterdir()), sorted([operations.registry_record(directory), kept])
+        )
+        self.assertEqual(kept.read_text(), "kept fixture content\n")
+
+    def test_reconcile_cleans_adapter_temporary_files_in_its_staging(self) -> None:
+        directory = self.with_ca()
+        staging = self.staging(directory, ".nix-adapter-" + "0" * 32)
+        self.quiet()
+        self.assertEqual(
+            sorted(path.name for path in directory.iterdir()),
+            sorted([operations.registry_record(directory).name, self.copy_name()]),
+        )
+        self.assertFalse(staging.exists())
+
+    def test_creation_refuses_a_directory_that_appears_before_the_rename(self) -> None:
+        directory = self.with_ca()
+
+        def operator_mkdir(*args):
+            directory.mkdir()
+            return REAL_LIBC.renameat2(*args)
+
+        with self.libc(operator_mkdir):
+            self.failing("registry certificate directory appeared")
+        self.assertEqual(list(directory.iterdir()), [])
+
+    def test_creation_refuses_without_renameat2(self) -> None:
+        directory = self.with_ca()
+        message = f"without renameat2 and RENAME_NOREPLACE: {directory}"
+        with self.libc():
+            self.failing(message)
+        for code in (errno.ENOSYS, errno.EINVAL):
+            with self.subTest(errno=errno.errorcode[code]):
+
+                def unsupported(*_args, code=code):
+                    ctypes.set_errno(code)
+                    return -1
+
+                with self.libc(unsupported):
+                    self.failing(message)
+        self.assertFalse(directory.exists())
+
+    def test_creation_refuses_a_staging_record_that_is_not_a_file(self) -> None:
+        directory = self.with_ca()
+        for kind in ("symlink", "directory"):
+            with self.subTest(kind=kind):
+                staging = operations.registry_staging(directory)
+                shutil.rmtree(staging, ignore_errors=True)
+                staging.mkdir(parents=True)
+                record = operations.registry_record(staging)
+                if kind == "symlink":
+                    record.symlink_to(self.root / "public.crt")
+                else:
+                    record.mkdir()
+                self.failing("unexpected registry certificate staging directory")
+                self.assertFalse(directory.exists())
+
+    def test_creation_refuses_a_staging_directory_with_other_content(self) -> None:
+        directory = self.with_ca()
+        staging = self.staging(directory, "operator.conf")
+        self.failing("unexpected registry certificate staging directory")
+        self.assertTrue((staging / "operator.conf").is_file())
+        self.assertFalse(directory.exists())
+
+    def test_pending_marker_precedes_the_registry_directory_withdrawal(self) -> None:
+        directory = self.with_ca()
+        self.quiet()
+        config = self.root / "gitlab-runner/config"
+        for path in (
+            config / "certs" / f"{gitlab_hostname(self.instance)}.crt",
+            Path(self.platform["caAnchorDirectory"]) / self.copy_name(),
+            directory / self.copy_name(),
+        ):
+            path.unlink()
+        self.drop_ca()
+        rmdir = os.rmdir
+
+        def refuse(path, *args, **kwargs):
+            if path == directory.name:
+                raise OSError(errno.EBUSY, "synthetic rmdir failure")
+            return rmdir(path, *args, **kwargs)
+
+        with mock.patch.object(os, "rmdir", side_effect=refuse):
+            self.failing("cannot remove registry certificate directory")
+        self.assertTrue(self.pending.exists())
+        self.assertEqual(
+            [path.name for path in directory.iterdir()],
+            [operations.registry_record(directory).name],
+        )
+        self.assertTrue(self.quiet())
+        self.assertFalse(directory.exists())
+        self.assertFalse(self.pending.exists())
 
 
 class RunnerStatusTests(unittest.TestCase):

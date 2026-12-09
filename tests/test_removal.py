@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import dataclasses
+import errno
 import grp
 import os
 import pwd
@@ -22,6 +23,7 @@ from nix_adapter import remove_subordinate_range
 
 from runnerctl import cli, diagnostics, inspection, operations, removal
 from runnerctl.config import load_instances
+from runnerctl.model import gitlab_hostname
 
 TOKEN = "glrt-synthetic_Removal-Token"
 REAL_RUN = operations.run
@@ -31,7 +33,7 @@ FOREIGN_UID = 54321
 class Host:
     """A fully provisioned synthetic instance behind every removal seam."""
 
-    def __init__(self, case: unittest.TestCase, *, certificates: bool = False):
+    def __init__(self, case: unittest.TestCase, *, certificates: bool | str = False):
         self.case = case
         self.f = support.InspectionCliTests()
         self.f.setUp()
@@ -49,7 +51,9 @@ class Host:
         self.root_owned = {self.linger}
         self.foreign: set[Path] = set()
         self.copies: list[Path] = []
-        if certificates:
+        if certificates in ("created", "operator"):
+            self.provision(directory=certificates == "operator")
+        elif certificates:
             self.certificates()
         self.platform = dict(f.platform)
         for name in ("loginctl", "systemctl", "curl", "trust", "userdel", "groupdel", "rm"):
@@ -79,15 +83,6 @@ class Host:
 
     def patch(self):
         enter = self.stack.enter_context
-        info = inspection.path_info
-
-        def path_info(path):
-            result = info(path)
-            if result is not None and (path in self.root_owned or path in self.foreign):
-                fields = list(result)
-                fields[4:6] = [FOREIGN_UID, FOREIGN_UID] if path in self.foreign else [0, 0]
-                return os.stat_result(fields)
-            return result
 
         def subordinate(path, user, desired, *, aliases=()):
             return remove_subordinate_range(
@@ -110,7 +105,7 @@ class Host:
             return wrapped
 
         enter(mock.patch.object(operations, "DEFAULT_PATHS", self.paths))
-        enter(mock.patch.object(inspection, "path_info", side_effect=path_info))
+        enter(mock.patch.object(inspection, "path_info", side_effect=self.path_info))
         enter(mock.patch.object(cli, "platform_paths", side_effect=lambda _: self.platform))
         enter(mock.patch.object(pwd, "getpwnam", side_effect=missing(self.accounts.__getitem__)))
         enter(mock.patch.object(pwd, "getpwuid", side_effect=missing(by_uid)))
@@ -140,6 +135,42 @@ class Host:
             f.owned(path, b"rotated certificate content\n", 0o644)
             self.copies.append(path)
             self.root_owned.add(path)
+
+    def provision(self, *, directory=False):
+        """Install the CA through `reconcile_ca`; `directory` makes the host directory first."""
+        f = self.f
+        self.source = f.root / "public.crt"
+        self.source.write_text("fixture public certificate\n")
+        f.input.write_text(f.input.read_text() + '\n[gitlab]\nca_certificate = "public.crt"\n')
+        f.instance = load_instances([f.input])["frontend"]
+        policies = inspection.public_policy(f.instance, f.platform, f.home, f.gid)
+        self.directory = policies["registry_ca"].path.parent
+        self.record = operations.registry_record(self.directory)
+        if directory:
+            f.owned(self.directory, mode=0o755)
+        self.copies.extend(policies[name].path for name in ("system_ca", "registry_ca"))
+        self.root_owned |= {*self.copies, self.directory, self.record}
+        write = operations.atomic_write
+
+        def write_as_test_user(path, content, **kwargs):
+            return write(path, content, **{**kwargs, "uid": os.getuid(), "gid": os.getgid()})
+
+        with (
+            mock.patch.object(os, "fchown"),
+            mock.patch.object(operations, "atomic_write", side_effect=write_as_test_user),
+            mock.patch.object(operations, "run"),
+            mock.patch.object(inspection, "path_info", side_effect=self.path_info),
+        ):
+            operations.reconcile_ca(f.instance, f.entry, self.config.parent, f.platform)
+
+    def path_info(self, path):
+        """Metadata with the faked root and foreign owners of this host."""
+        result = self.f.system_info(path)
+        if result is not None and (path in self.root_owned or path in self.foreign):
+            fields = list(result)
+            fields[4:6] = [FOREIGN_UID, FOREIGN_UID] if path in self.foreign else [0, 0]
+            return os.stat_result(fields)
+        return result
 
     def process(self, pid, uids, *, state="S", tasks=None, ppid=1, task_state=None):
         def status(path, values, current):
@@ -422,6 +453,283 @@ class RemovalTests(unittest.TestCase):
         output, _ = host.invoke("--yes")
         self.assertEqual(output, "frontend: unchanged\n")
         self.assertEqual(host.calls, [])
+
+    def test_removes_the_registry_directory_that_reconcile_created(self):
+        host = self.host(certificates="created")
+        self.assertTrue(host.record.is_file())
+        output, _ = host.invoke("--yes")
+        self.assertEqual(output, "frontend: removed\n")
+        host.assert_absent()
+        self.assertFalse(host.directory.exists())
+
+    def test_preview_lists_the_registry_directory_after_the_ca_copies(self):
+        host = self.host(certificates="created")
+        before = host.f.snapshot()
+        output, _ = host.invoke(expected=1)
+        lines = output.splitlines()
+        index = lines.index(f"- remove CA copy {host.copies[1]}")
+        self.assertEqual(
+            lines[index + 1], f"- remove registry certificate directory {host.directory}"
+        )
+        self.assertEqual(host.f.snapshot(), before)
+        self.assertEqual(host.calls, [])
+
+    def test_never_reports_removed_with_the_registry_directory_left(self):
+        host = self.host(certificates="created")
+        with mock.patch.object(operations, "withdraw_registry_directory", return_value=False):
+            output, error = host.invoke("--yes", expected=1)
+        self.assertNotIn("removed", output)
+        self.assertIn(f"Runner removal left registry certificate directory {host.directory}", error)
+
+    def test_retry_removes_the_registry_directory_without_native_commands(self):
+        host = self.host(certificates="created")
+        del host.accounts[host.user]
+        del host.groups[host.user]
+        shutil.rmtree(host.home)
+        host.linger.unlink()
+        for path in (host.paths.subuid, host.paths.subgid):
+            path.write_text("")
+        for path in host.copies:
+            path.unlink()
+        Path(host.platform["trust"]).unlink()
+        output, _ = host.invoke("--yes")
+        self.assertEqual(output, "frontend: removed\n")
+        self.assertFalse(host.directory.exists())
+        self.assertEqual(host.calls, [])
+
+    def test_failed_rmdir_keeps_the_record_and_a_retry_removes_both(self):
+        host = self.host(certificates="created")
+        rmdir = os.rmdir
+
+        def refuse(path, *args, **kwargs):
+            if path == host.directory.name:
+                raise OSError("synthetic rmdir failure")
+            return rmdir(path, *args, **kwargs)
+
+        # Unprivileged tests cannot give the rewritten record to root.
+        with mock.patch.object(os, "rmdir", side_effect=refuse), mock.patch.object(os, "fchown"):
+            _, error = host.invoke("--yes", expected=1)
+        self.assertIn(f"cannot remove registry certificate directory: {host.directory}", error)
+        self.assertTrue(host.record.is_file())
+        output, _ = host.invoke("--yes")
+        self.assertEqual(output, "frontend: removed\n")
+        self.assertFalse(host.directory.exists())
+
+    def test_adapter_temporary_file_keeps_the_registry_directory(self):
+        host = self.host(certificates="created")
+        temporary = host.directory / (".nix-adapter-" + "0" * 32)
+        host.f.owned(temporary, b"partial fixture copy\n", 0o600)
+        host.root_owned.add(temporary)
+        blocker = (
+            f"registry certificate directory {host.directory}:"
+            f" temporary file {temporary} blocks its removal"
+        )
+        output, _ = host.invoke(expected=1)
+        self.assertIn(f"- keep {blocker}\n", output)
+        self.assertNotIn("- remove registry certificate directory", output)
+        _, error = host.invoke("--yes", expected=1)
+        self.assertIn(f"Runner removal left {blocker}", error)
+        self.assertEqual(sorted(host.directory.iterdir()), sorted([host.record, temporary]))
+        # The recovery in docs/removal.md: delete the file, then remove again.
+        temporary.unlink()
+        output, _ = host.invoke("--yes")
+        self.assertEqual(output, "frontend: removed\n")
+        self.assertFalse(host.directory.exists())
+
+    def test_keeps_an_operator_file_with_the_adapter_prefix(self):
+        host = self.host(certificates="created")
+        notes = host.directory / ".nix-adapter-notes"
+        host.f.owned(notes, b"operator notes\n", 0o644)
+        host.root_owned.add(notes)
+        output, _ = host.invoke("--yes")
+        self.assertEqual(output, "frontend: removed\n")
+        self.assertEqual(sorted(host.directory.iterdir()), sorted([host.record, notes]))
+
+    def test_a_registry_directory_that_vanishes_after_the_observation_is_done(self):
+        host = self.host(certificates="created")
+        listdir, lstat = os.listdir, os.stat
+        listings, vanished = [], []
+
+        def listed(target):
+            entries = listdir(target)
+            if (
+                isinstance(target, int)
+                and Path(os.readlink(f"/proc/self/fd/{target}")) == host.directory
+            ):
+                listings.append(target)
+            return entries
+
+        def inspected(path, *args, **kwargs):
+            result = lstat(path, *args, **kwargs)
+            # The observation lists the directory twice. The withdrawal lists it a third
+            # time and checks the record; then the directory goes.
+            if path == host.record.name and len(listings) == 3 and not vanished:
+                vanished.append(path)
+                shutil.rmtree(host.directory)
+            return result
+
+        with (
+            mock.patch.object(os, "listdir", side_effect=listed),
+            mock.patch.object(os, "stat", side_effect=inspected),
+        ):
+            output, _ = host.invoke("--yes")
+        self.assertEqual(output, "frontend: removed\n")
+        self.assertEqual(vanished, [host.record.name])
+
+    def test_a_record_that_cannot_be_removed_stops_with_the_directory(self):
+        host = self.host(certificates="created")
+        unlink = os.unlink
+
+        def refuse(path, *args, **kwargs):
+            if path == host.record.name:
+                raise PermissionError(errno.EPERM, "synthetic unlink failure")
+            return unlink(path, *args, **kwargs)
+
+        with mock.patch.object(os, "unlink", side_effect=refuse):
+            _, error = host.invoke("--yes", expected=1)
+        self.assertIn(f"cannot remove registry certificate directory: {host.directory}", error)
+        self.assertTrue(host.record.is_file())
+
+    def test_a_record_that_cannot_be_restored_names_the_manual_rmdir(self):
+        host = self.host(certificates="created")
+        rmdir, open_ = os.rmdir, os.open
+
+        def busy(path, *args, **kwargs):
+            if path == host.directory.name:
+                raise OSError(errno.EBUSY, "synthetic rmdir failure")
+            return rmdir(path, *args, **kwargs)
+
+        def full(path, flags, *args, **kwargs):
+            if path == host.record.name and flags & os.O_EXCL:
+                raise OSError(errno.ENOSPC, "synthetic full disk")
+            return open_(path, flags, *args, **kwargs)
+
+        with (
+            mock.patch.object(os, "rmdir", side_effect=busy),
+            mock.patch.object(os, "open", side_effect=full),
+        ):
+            _, error = host.invoke("--yes", expected=1)
+            self.assertIn(f"registry certificate directory {host.directory}", error)
+            self.assertIn("record is lost", error)
+            self.assertIn("rmdir", error)
+            self.assertFalse(host.record.exists())
+            # The public entry point keeps the cause of the lost record.
+            host.record.write_text("fixture record\n")
+            with self.assertRaises(operations.RunnerError) as raised:
+                operations.withdraw_registry_directory(host.directory)
+        self.assertFalse(host.record.exists())
+        cause = raised.exception.__cause__
+        self.assertIsInstance(cause, OSError)
+        self.assertEqual(cause.errno, errno.ENOSPC)
+
+    def rmdir_then(self, host, error):
+        """Patch `os.rmdir` to remove the registry directory and then raise `error`."""
+        rmdir = os.rmdir
+
+        def vanish(path, *args, **kwargs):
+            rmdir(path, *args, **kwargs)
+            if path == host.directory.name:
+                raise error
+
+        return mock.patch.object(os, "rmdir", side_effect=vanish)
+
+    def test_rmdir_that_finds_the_directory_gone_counts_as_done(self):
+        host = self.host(certificates="created")
+        with self.rmdir_then(host, FileNotFoundError(errno.ENOENT, "gone")):
+            output, _ = host.invoke("--yes")
+        self.assertEqual(output, "frontend: removed\n")
+        self.assertFalse(host.directory.exists())
+
+    def test_failed_rmdir_never_recreates_a_vanished_directory(self):
+        host = self.host(certificates="created")
+        with (
+            self.rmdir_then(host, OSError(errno.EBUSY, "busy")),
+            mock.patch.object(os, "fchown"),
+        ):
+            _, error = host.invoke("--yes", expected=1)
+        self.assertIn("cannot remove registry certificate directory", error)
+        self.assertFalse(host.directory.exists())
+
+    def test_failed_rmdir_comes_after_the_trust_refresh(self):
+        host = self.host(certificates="created")
+        rmdir = os.rmdir
+
+        def refuse(path, *args, **kwargs):
+            if path == host.directory.name:
+                raise OSError(errno.EBUSY, "synthetic rmdir failure")
+            return rmdir(path, *args, **kwargs)
+
+        with mock.patch.object(os, "rmdir", side_effect=refuse), mock.patch.object(os, "fchown"):
+            host.invoke("--yes", expected=1)
+        self.assertIn("trust", host.tools())
+
+    def test_removes_a_leftover_staging_directory(self):
+        host = self.host()
+        directory = Path(host.platform["containerCertsDirectory"]) / gitlab_hostname(
+            host.f.instance
+        )
+        staging = operations.registry_staging(directory)
+        record = operations.registry_record(staging)
+        host.f.owned(staging, mode=0o755)
+        host.f.owned(record, b"fixture record\n", 0o644)
+        host.root_owned |= {staging, record}
+        output, _ = host.invoke(expected=1)
+        self.assertIn(f"- remove registry certificate directory {staging}\n", output)
+        output, _ = host.invoke("--yes")
+        self.assertEqual(output, "frontend: removed\n")
+        self.assertFalse(staging.exists())
+
+    def test_keeps_a_registry_directory_without_a_root_record(self):
+        def directory_owner(host):
+            host.root_owned.discard(host.directory)
+
+        def record_owner(host):
+            host.root_owned.discard(host.record)
+
+        def record_type(host):
+            host.record.unlink()
+            host.record.mkdir()
+
+        for change in (directory_owner, record_owner, record_type):
+            with self.subTest(change=change.__name__):
+                host = Host(self, certificates="created")
+                try:
+                    change(host)
+                    output, _ = host.invoke("--yes")
+                    self.assertEqual(output, "frontend: removed\n")
+                    self.assertTrue(host.directory.is_dir())
+                    self.assertTrue(host.record.exists())
+                finally:
+                    host.close()
+
+    def test_keeps_an_operator_registry_directory(self):
+        host = self.host(certificates="operator")
+        self.assertFalse(host.record.exists())
+        output, _ = host.invoke("--yes")
+        self.assertEqual(output, "frontend: removed\n")
+        self.assertEqual(list(host.directory.iterdir()), [])
+
+    def test_keeps_a_registry_directory_with_an_operator_file(self):
+        host = self.host(certificates="created")
+        host.f.owned(host.directory / "operator.conf", b"operator setting\n", 0o644)
+        kept = {
+            path: path.read_bytes() for path in host.directory.iterdir() if path != host.copies[1]
+        }
+        output, _ = host.invoke("--yes")
+        self.assertEqual(output, "frontend: removed\n")
+        self.assertEqual({path: path.read_bytes() for path in host.directory.iterdir()}, kept)
+        self.assertEqual(set(kept), {host.record, host.directory / "operator.conf"})
+
+    def test_keeps_a_shared_registry_directory(self):
+        host = self.host(certificates="created")
+        other = host.directory / "runnerctl-other.crt"
+        host.f.owned(other, b"other certificate\n", 0o644)
+        host.root_owned.add(other)
+        output, _ = host.invoke(expected=1)
+        self.assertNotIn("registry certificate directory", output)
+        output, _ = host.invoke("--yes")
+        self.assertEqual(output, "frontend: removed\n")
+        self.assertEqual(sorted(host.directory.iterdir()), sorted([host.record, other]))
 
     def test_removes_partly_provisioned_instances(self):
         host = self.host()
