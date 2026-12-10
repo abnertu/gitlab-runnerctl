@@ -6,8 +6,7 @@ Declare isolated GitLab Runner instances in TOML. Each instance gets one system 
 
 ![Validate two instances, plan and reconcile one, plan again, then preview its removal](docs/assets/demo.gif)
 
-Recorded at real speed in a disposable Arch Linux VM. A local HTTPS endpoint stands in for GitLab, and no registration runs.
-See the [recording sources](docs/assets/demo/README.md).
+In the recording, a local HTTPS endpoint stands in for GitLab, and no registration runs.
 
 ## What it does
 
