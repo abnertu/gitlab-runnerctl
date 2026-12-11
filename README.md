@@ -111,4 +111,6 @@ sudo runnerctl -c frontend.toml -c dotnet.toml verify frontend
 
 ## License
 
-[GPL-3.0](LICENSE)
+Copyright (C) 2026 abner.
+
+gitlab-runnerctl is free software under the GNU General Public License, version 3 or (at your option) any later version (GPL-3.0-or-later). See [LICENSE](LICENSE).
