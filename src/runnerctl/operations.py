@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import ctypes
 import errno
 import json
@@ -30,6 +31,7 @@ from nix_adapter import (
     read_managed,
     remove_managed_file,
     render,
+    subordinate_allocation,
 )
 from nix_adapter import (
     operation_lock as _operation_lock,
@@ -37,6 +39,7 @@ from nix_adapter import (
 from nix_adapter.io import directory_fd
 
 from . import diagnostics, inspection
+from .config import HOST_DECLARATION
 from .config import HostPaths as HostPaths
 from .inspection import grp as grp
 from .model import (
@@ -47,6 +50,7 @@ from .model import (
     render_config,
     render_registration_template,
     render_service,
+    validate_instances,
 )
 
 PODMAN_IMAGE_MISSING = 1
@@ -161,6 +165,82 @@ def select_instance(instances: dict[str, Any], name: str) -> dict[str, Any]:
         raise RunnerError(f"unknown instance {name}; available: {available}") from error
 
 
+def prepare_instance(
+    name: str, command: str, instance: dict[str, Any], platform: dict[str, str]
+) -> dict[str, Any]:
+    """The instance that `command` acts on, with the UID and sub-ID ranges of its account.
+
+    On a platform whose host creates accounts, an instance without a UID takes
+    the UID from passwd and the ranges from the sub-ID files. Raise
+    `RunnerError` before any host change if the platform does not support
+    `command` or the instance, or if a command other than `status` lacks the
+    account or its ranges.
+    """
+    account = instance["account"]
+    if platform["accounts"] != "host":
+        if account["uid"] is None:
+            raise RunnerError(
+                f"{account['user']} needs uid and subordinate_id_start on {platform['name']}"
+            )
+        return instance
+    if command in ("purge", "remove"):
+        raise RunnerError(
+            f"{command} is not available on NixOS; drop the instance from the NixOS configuration"
+        )
+    if instance["gitlab"]["caCertificate"] is not None:
+        raise RunnerError(
+            "gitlab.ca_certificate is not supported on NixOS; trust the CA in the NixOS configuration"
+        )
+    if command == "status":
+        return _status_identity(name, instance)
+    resolved = _host_identity(instance, DEFAULT_PATHS)
+    account = resolved["account"]
+    if None in (account["uid"], account["subUid"], account["subGid"]):
+        raise RunnerError(
+            f"{account['user']} has no account or sub-ID range on this host; "
+            f"declare it in {HOST_DECLARATION}"
+        )
+    validate_instances({name: resolved})
+    return resolved
+
+
+def _status_identity(name: str, instance: dict[str, Any]) -> dict[str, Any]:
+    """The host identity for `status`; an unusable range becomes a missing one.
+
+    `status` reports such a range as drift, as it does for a declared range.
+    """
+    try:
+        resolved = _host_identity(instance, DEFAULT_PATHS)
+        account = resolved["account"]
+        if account["uid"] is not None:
+            if account["subUid"] is None or account["subGid"] is None:
+                raise RunnerError("the host allocated only one sub-ID range")
+            validate_instances({name: resolved})
+    except RunnerError:
+        resolved = copy.deepcopy(instance)
+        resolved["account"] |= {"subUid": None, "subGid": None}
+    return resolved
+
+
+def _host_identity(instance: dict[str, Any], paths: HostPaths) -> dict[str, Any]:
+    """`instance` with the UID and ranges that the host gave its account, if any."""
+    account = instance["account"]
+    if account["uid"] is not None:
+        return instance
+    try:
+        entry = pwd.getpwnam(account["user"])
+    except KeyError:
+        return instance
+    aliases = (str(entry.pw_uid),)
+    resolved = copy.deepcopy(instance)
+    resolved["account"] |= {
+        "uid": entry.pw_uid,
+        "subUid": subordinate_allocation(paths.subuid, entry.pw_name, aliases=aliases),
+        "subGid": subordinate_allocation(paths.subgid, entry.pw_name, aliases=aliases),
+    }
+    return resolved
+
+
 def required_interface_is_up(name: str | None, ip_path: str) -> None:
     """Raise `RunnerError` unless network interface `name` exists and is up.
 
@@ -207,13 +287,47 @@ def ensure_account(instance: dict[str, Any], platform: dict[str, str]) -> pwd.st
         if entry is None:
             raise RunnerError(f"Runner account was not created: {account['user']}")
 
+    require_locked_password(entry, platform)
+    return entry
+
+
+def host_account(
+    instance: dict[str, Any], platform: dict[str, str], paths: HostPaths
+) -> pwd.struct_passwd:
+    """Return the Runner account that the host configuration declares.
+
+    Raise `RunnerError` unless the account exists as declared, has its
+    sub-ID ranges, lingers and has a locked password. Change nothing.
+    """
+    account = instance["account"]
+    entry = inspection.inspect_account(instance)
+    aliases = () if entry is None else (str(entry.pw_uid),)
+    if (
+        entry is None
+        or not (paths.linger / entry.pw_name).is_file()
+        or not subordinate_range_matches(
+            paths.subuid, entry.pw_name, account["subUid"], aliases=aliases
+        )
+        or not subordinate_range_matches(
+            paths.subgid, entry.pw_name, account["subGid"], aliases=aliases
+        )
+    ):
+        raise RunnerError(
+            f"{account['user']} must exist with its sub-ID ranges and linger; "
+            f"declare it in {HOST_DECLARATION}"
+        )
+    require_locked_password(entry, platform)
+    return entry
+
+
+def require_locked_password(entry: pwd.struct_passwd, platform: dict[str, str]) -> None:
+    """Raise `RunnerError` unless the account's password is locked."""
     password = run([platform["passwd"], "--status", entry.pw_name], capture=True, public=True)
     fields = password.stdout.split()
     if len(fields) < 2 or fields[0] != entry.pw_name or fields[1] != "L":
         raise RunnerError(
             "Runner account must have a locked password; reconcile ownership manually"
         )
-    return entry
 
 
 def registration_metadata(config_path: Path) -> dict[str, str]:
@@ -309,7 +423,7 @@ def run_as(
             "--",
             platform["env"],
             "--ignore-environment",
-            "PATH=/usr/bin",
+            f"PATH={platform['path']}",
             *session,
             *argv,
         ],
@@ -723,22 +837,10 @@ def health_command(instance: dict[str, Any], platform: dict[str, str]) -> list[s
 def check_prerequisites(instance: dict[str, Any], platform: dict[str, str]) -> None:
     """Raise `RunnerError` unless the host has every executable and interface."""
     required_interface_is_up(instance["network"].get("requiredInterface"), platform["ip"])
-    executables = [
-        platform[key]
-        for key in (
-            "curl",
-            "env",
-            "podman",
-            "ip",
-            "aardvarkDns",
-            "useradd",
-            "usermod",
-            "passwd",
-            "runuser",
-            "loginctl",
-            "systemctl",
-        )
-    ]
+    tools = ["curl", "env", "podman", "ip", "aardvarkDns", "passwd", "runuser", "systemctl"]
+    if platform["accounts"] != "host":
+        tools += ["useradd", "usermod", "loginctl"]
+    executables = [platform[key] for key in tools]
     if instance["gitlab"].get("caCertificate"):
         executables.append(platform["trust"])
     for executable in executables:
@@ -861,16 +963,22 @@ def _reconcile_impl(
 def _prepare_account(
     instance: dict[str, Any], platform: dict[str, str], paths: HostPaths
 ) -> tuple[pwd.struct_passwd, Path, Path]:
-    """Ensure the account, its sub-IDs, its user manager and rootless Podman."""
-    entry = ensure_account(instance, platform)
-    account = instance["account"]
-    ensure_subordinate_range(
-        paths.subuid, entry.pw_name, account["subUid"], aliases=(str(entry.pw_uid),)
-    )
-    ensure_subordinate_range(
-        paths.subgid, entry.pw_name, account["subGid"], aliases=(str(entry.pw_uid),)
-    )
-    run([platform["loginctl"], "enable-linger", entry.pw_name], public=True)
+    """Ensure the account, its sub-IDs, its user manager and rootless Podman.
+
+    On a platform whose host creates accounts, only check the account.
+    """
+    if platform["accounts"] == "host":
+        entry = host_account(instance, platform, paths)
+    else:
+        entry = ensure_account(instance, platform)
+        account = instance["account"]
+        ensure_subordinate_range(
+            paths.subuid, entry.pw_name, account["subUid"], aliases=(str(entry.pw_uid),)
+        )
+        ensure_subordinate_range(
+            paths.subgid, entry.pw_name, account["subGid"], aliases=(str(entry.pw_uid),)
+        )
+        run([platform["loginctl"], "enable-linger", entry.pw_name], public=True)
     run([platform["systemctl"], "start", f"user@{entry.pw_uid}.service"], public=True)
     wait_for_path(paths.runtime / str(entry.pw_uid) / "bus")
     verify_rootless_podman(entry, platform)
@@ -1065,7 +1173,7 @@ def _register_impl(
 
     service_name = instance["runner"]["serviceName"]
     registration_env = {
-        "PATH": os.environ.get("PATH", ""),
+        "PATH": platform["path"],
         **session_environment(entry),
         "CI_SERVER_URL": instance["gitlab"]["url"],
         "CI_SERVER_TOKEN": token,
@@ -1287,9 +1395,14 @@ def _verify_impl(instance: dict[str, Any], platform: dict[str, str], *, progress
 
 
 def subordinate_range_matches(
-    path: Path, user: str, desired: dict[str, int], *, aliases: tuple[str, ...] = ()
+    path: Path, user: str, desired: dict[str, int] | None, *, aliases: tuple[str, ...] = ()
 ) -> bool:
-    """Whether `path` allocates exactly the `desired` range to `user` once."""
+    """Whether `path` allocates exactly the `desired` range to `user` once.
+
+    A `desired` of `None` is a range that the host did not allocate.
+    """
+    if desired is None:
+        return False
     try:
         return inspect_subordinate_range(path, user, desired, aliases=aliases)
     except RunnerError:
@@ -1326,7 +1439,7 @@ def _status_impl(
                 "service=unavailable, container=absent, registration=absent"
             )
         return
-    environment = {"PATH": "/usr/bin", **session_environment(entry, paths.runtime)}
+    environment = {"PATH": platform["path"], **session_environment(entry, paths.runtime)}
     result = run(
         [
             platform["runuser"],

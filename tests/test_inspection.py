@@ -12,6 +12,7 @@ import pwd
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -250,6 +251,118 @@ class InspectionCliTests(unittest.TestCase):
             output, _ = self.invoke("plan", tty=True)
             self.assertTrue(json.loads(output))
             self.assertNotIn("\033", output)
+
+    def test_arch_rejects_an_instance_without_ids_before_any_host_access(self):
+        text = self.input.read_text()
+        self.input.write_text(re.sub(r"(?m)^(uid|subordinate_id_start) = \d+\n", "", text))
+        before = self.snapshot()
+        for command in ("preflight", "plan", "status"):
+            with self.subTest(command=command):
+                _, error = self.invoke(command, expected=1)
+                self.assertIn("needs uid and subordinate_id_start on arch", error)
+        self.assertEqual(self.snapshot(), before)
+        self.account_lookup.assert_not_called()
+        self.native.assert_not_called()
+
+    def nixos_platform(self):
+        self.platform.update(
+            {
+                key: value
+                for key, value in PLATFORMS["nixos"].items()
+                if key not in ("caAnchorDirectory", "containerCertsDirectory")
+            }
+        )
+
+    def on_nixos(self):
+        """Drop the declared IDs and take the account from the NixOS host."""
+        self.nixos_platform()
+        text = self.input.read_text()
+        self.input.write_text(re.sub(r"(?m)^(uid|subordinate_id_start) = \d+\n", "", text))
+
+    def test_nixos_takes_the_uid_and_sub_ids_from_the_host(self):
+        self.nixos_platform()
+        self.ready()
+        declared, _ = self.invoke("plan")
+        self.on_nixos()
+        resolved, _ = self.invoke("plan")
+        self.assertEqual(json.loads(resolved), json.loads(declared))
+        self.assertTrue(all(change["kind"] != "~" for change in json.loads(resolved)))
+
+    def test_nixos_without_the_host_account_reports_it(self):
+        self.on_nixos()
+        before = self.snapshot()
+        for command in ("preflight", "plan", "check"):
+            with self.subTest(command=command):
+                _, error = self.invoke(command, expected=1)
+                self.assertIn(self.user, error)
+                self.assertIn("services.gitlab-runnerctl.instances", error)
+        output, _ = self.invoke("status")
+        self.assertIn("account=missing", output)
+        self.assertEqual(self.snapshot(), before)
+        self.native.assert_not_called()
+
+    def test_nixos_without_sub_ids_fails_and_status_reports_drift(self):
+        self.ready()
+        self.on_nixos()
+        self.paths.subgid.write_text("")
+        _, error = self.invoke("plan", expected=1)
+        self.assertIn("services.gitlab-runnerctl.instances", error)
+        self.native.side_effect = lambda argv, **_: subprocess.CompletedProcess(
+            argv, 3, "inactive\n", ""
+        )
+        with (
+            mock.patch.object(operations, "registration_metadata", return_value={}),
+            mock.patch.object(operations, "inspect_manager", return_value="absent"),
+        ):
+            output, _ = self.invoke("status")
+        self.assertIn("account=present, subids=drifted", output)
+
+    def host_snapshot(self):
+        """The fake host without the instance file that a test rewrites."""
+        snapshot = self.snapshot()
+        del snapshot[self.input.name]
+        return snapshot
+
+    def test_nixos_status_reports_an_unusable_host_range_as_drift(self):
+        self.ready()
+        self.on_nixos()
+        self.native.side_effect = lambda argv, **_: subprocess.CompletedProcess(
+            argv, 3, "inactive\n", ""
+        )
+        start = self.instance["account"]["subUid"]["start"]
+        for name, allocation in (
+            ("small", f"{self.user}:{start}:1000\n"),
+            ("duplicate", f"{self.user}:{start}:65536\n{self.uid}:900000:65536\n"),
+        ):
+            with self.subTest(range=name):
+                self.paths.subuid.write_text(allocation)
+                with (
+                    mock.patch.object(operations, "registration_metadata", return_value={}),
+                    mock.patch.object(operations, "inspect_manager", return_value="absent"),
+                ):
+                    output, _ = self.invoke("status")
+                self.assertIn("account=present, subids=drifted", output)
+                self.invoke("plan", expected=1)
+
+    def test_nixos_refuses_the_ca_purge_and_remove_before_any_change(self):
+        self.ready()
+        self.on_nixos()
+        before = self.host_snapshot()
+        for command in ("purge", "remove"):
+            with self.subTest(command=command):
+                _, error = self.invoke(command, expected=1)
+                self.assertIn("drop the instance from the NixOS configuration", error)
+        declaration = self.input.read_text()
+        (self.root / "ca.crt").write_text("certificate")
+        self.input.write_text(declaration + '\n[gitlab]\nca_certificate = "ca.crt"\n')
+        for command in ("plan", "reconcile"):
+            with self.subTest(command=command):
+                _, error = self.invoke(command, expected=1)
+                self.assertIn("ca_certificate", error)
+        (self.root / "ca.crt").unlink()
+        self.input.write_text(declaration)
+        self.assertEqual(self.host_snapshot(), before)
+        self.native.assert_not_called()
 
     def test_clean_first_install_needs_no_packages_runtime_or_lock(self):
         before = self.snapshot()

@@ -101,18 +101,19 @@ def _check_identity(name: str, instance: dict[str, Any], claims: _Claims) -> Non
         raise RunnerError(f"invalid service name for {name}")
     if user in claims.users or service in claims.services:
         raise RunnerError("Runner account and service names must be unique")
-    if uid in claims.uids:
+    if uid is not None and uid in claims.uids:
         raise RunnerError("Runner account UIDs must be unique")
     claims.users.add(user)
     claims.services.add(service)
-    claims.uids.add(uid)
+    if uid is not None:
+        claims.uids.add(uid)
 
 
 def _check_account(name: str, instance: dict[str, Any]) -> None:
     account = instance["account"]
     if not instance["runner"]["name"]:
         raise RunnerError(f"{name} runner name must not be empty")
-    if account["uid"] <= 0:
+    if account["uid"] is not None and account["uid"] <= 0:
         raise RunnerError(f"{name} uid must be a positive integer")
     if account["home"] != f"/home/{account['user']}":
         raise RunnerError(f"{name} must use its dedicated /home directory")
@@ -131,6 +132,9 @@ def _check_gitlab_urls(name: str, gitlab: dict[str, Any]) -> None:
 
 
 def _check_subordinate_ranges(name: str, account: dict[str, Any]) -> None:
+    if account["uid"] is None:
+        # The host allocates both; a host command reads them before it acts.
+        return
     for range_name in SUBORDINATE_RANGES:
         id_range = account[range_name]
         if id_range["start"] <= 0 or id_range["count"] < MIN_SUBORDINATE_IDS:
@@ -202,7 +206,7 @@ def _check_ca_certificate(name: str, gitlab: dict[str, Any]) -> None:
 
 
 def _check_disjoint_ranges(instances: dict[str, Any]) -> None:
-    names = sorted(instances)
+    names = sorted(name for name in instances if instances[name]["account"]["uid"] is not None)
     for index, left_name in enumerate(names):
         for right_name in names[index + 1 :]:
             left = instances[left_name]["account"]

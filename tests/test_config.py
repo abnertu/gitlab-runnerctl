@@ -4,12 +4,15 @@
 from __future__ import annotations
 
 import copy
+import pwd
+import re
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from runnerctl.config import load_instances
+from runnerctl.config import detect_platform, load_instances
 from runnerctl.model import RunnerError, validate_instances
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -77,6 +80,11 @@ class ConfigTests(unittest.TestCase):
             ("frontend.toml", frontend.replace("uid = 1001", 'uid = "1001"'), "uid must be"),
             ("frontend.toml", frontend.replace("uid = 1001", "uid = true"), "uid must be"),
             ("frontend.toml", frontend.replace("uid = 1001\n", ""), "missing required key: uid"),
+            (
+                "frontend.toml",
+                frontend.replace("subordinate_id_start = 165536\n", ""),
+                "missing required key: subordinate_id_start",
+            ),
             ("frontend.toml", frontend.replace("[runner]", "[runner]\nextra = 1"), "unknown key"),
             ("frontend.toml", frontend + "[gitlab]\nurl = 1\n", "gitlab.url must be a str"),
             ("frontend.toml", frontend + "= broken\n", "not valid TOML"),
@@ -93,6 +101,24 @@ class ConfigTests(unittest.TestCase):
                 with self.assertRaisesRegex(RunnerError, message):
                     load_instances([path])
                 path.unlink()
+
+    def test_an_instance_without_ids_validates_without_host_lookups(self) -> None:
+        for name in ("frontend.toml", "dotnet.toml"):
+            text = (self.root / name).read_text()
+            self.write(name, re.sub(r"(?m)^(uid|subordinate_id_start) = \d+\n", "", text))
+        host = AssertionError("validation must not read host accounts")
+        with (
+            mock.patch.object(pwd, "getpwnam", side_effect=host),
+            mock.patch.object(pwd, "getpwuid", side_effect=host),
+        ):
+            instances = self.load("frontend.toml", "dotnet.toml")
+            validate_instances(instances)
+        self.assertIsNone(instances["frontend"]["account"]["uid"])
+        self.assertIsNone(instances["frontend"]["account"]["subUid"])
+
+    def test_nixos_hosts_are_detected(self) -> None:
+        release = self.write("os-release", 'NAME=NixOS\nID=nixos\nVERSION_ID="26.05"\n')
+        self.assertEqual(detect_platform(release), "nixos")
 
     def test_a_base_cannot_extend_another_file(self) -> None:
         self.write(

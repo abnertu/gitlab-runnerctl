@@ -23,7 +23,7 @@ from unittest import mock
 from nix_adapter import ensure_subordinate_range
 
 from runnerctl import cli, inspection, operations
-from runnerctl.config import PLATFORMS, load_instances
+from runnerctl.config import PLATFORMS, HostPaths, load_instances
 from runnerctl.model import gitlab_hostname, validate_instances
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -296,16 +296,21 @@ class RunnerControlTests(unittest.TestCase):
             )
         )
         completed = subprocess.CompletedProcess([], 0)
-        with mock.patch.object(self.runnerctl, "run", return_value=completed) as invoked:
-            self.runnerctl.run_as(
-                entry,
-                [self.platform["podman"], "info"],
-                platform=self.platform,
-            )
-
-        arguments = invoked.call_args.args[0]
-        self.assertIn("--ignore-environment", arguments)
-        self.assertIn("PATH=/usr/bin", arguments)
+        # NixOS keeps the setuid newuidmap and newgidmap in /run/wrappers/bin.
+        for name, search in (
+            ("arch", "/usr/bin"),
+            ("nixos", "/run/wrappers/bin:/run/current-system/sw/bin"),
+        ):
+            with (
+                self.subTest(platform=name),
+                mock.patch.object(self.runnerctl, "run", return_value=completed) as invoked,
+            ):
+                self.runnerctl.run_as(
+                    entry, [PLATFORMS[name]["podman"], "info"], platform=PLATFORMS[name]
+                )
+                arguments = invoked.call_args.args[0]
+                self.assertIn("--ignore-environment", arguments)
+                self.assertIn(f"PATH={search}", arguments)
 
     def test_root_commands_keep_the_callers_directory(self) -> None:
         # A declared CA path can be relative to the instance file, so curl --cacert
@@ -416,6 +421,7 @@ class RunnerControlTests(unittest.TestCase):
             )
             completed = subprocess.CompletedProcess([], 0)
             rendered = StringIO()
+            self.platform = PLATFORMS["nixos"]
             with (
                 redirect_stderr(rendered),
                 mock.patch.dict(
@@ -443,6 +449,8 @@ class RunnerControlTests(unittest.TestCase):
             self.assertNotIn(authentication_value, arguments)
             self.assertEqual(environment["CI_SERVER_TOKEN"], authentication_value)
             self.assertNotIn("UNRELATED_SECRET", environment)
+            # The account's commands search the platform path, not the caller's.
+            self.assertEqual(environment["PATH"], PLATFORMS["nixos"]["path"])
             self.assertIn("[done] Registering Runner", rendered.getvalue())
             self.assertNotIn(authentication_value, rendered.getvalue())
 
@@ -692,6 +700,63 @@ class ReconcileTests(unittest.TestCase):
                 self.native_run.assert_not_called()
                 self.assertEqual(self.calls, [])
                 self.assertFalse(self.pending.exists())
+
+    def nixos(self, *, linger: bool, shift: int = 0) -> HostPaths:
+        self.platform |= {
+            key: value
+            for key, value in PLATFORMS["nixos"].items()
+            if key not in ("caAnchorDirectory", "containerCertsDirectory")
+        }
+        paths = HostPaths(
+            self.paths.subuid, self.paths.subgid, self.paths.runtime, linger=self.root / "linger"
+        )
+        if linger:
+            (paths.linger / self.entry.pw_name).parent.mkdir()
+            (paths.linger / self.entry.pw_name).touch()
+        account = self.instance["account"]
+        for path, key in ((paths.subuid, "subUid"), (paths.subgid, "subGid")):
+            path.write_text(f"{self.entry.pw_name}:{account[key]['start'] + shift}:65536\n")
+        self.native_run.side_effect = lambda argv, **_: subprocess.CompletedProcess(
+            argv, 0, f"{self.entry.pw_name} L 1970-01-02 -1 -1 -1 -1\n", ""
+        )
+        return paths
+
+    def test_nixos_reconcile_leaves_the_account_and_sub_ids_to_the_host(self) -> None:
+        paths = self.nixos(linger=True)
+        before = {path: path.read_bytes() for path in (paths.subuid, paths.subgid)}
+        with (
+            mock.patch.object(operations.inspection, "inspect_account", return_value=self.entry),
+            redirect_stderr(StringIO()),
+        ):
+            self.assertTrue(operations.reconcile(self.instance, self.platform, paths=paths))
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+        native = [argv for call in self.native_run.call_args_list for argv in [call.args[0]]]
+        self.assertFalse(any(Path(argv[0]).name in {"useradd", "usermod"} for argv in native))
+        self.assertNotIn("enable-linger", [word for argv in native for word in argv])
+        self.assertTrue(self.active)
+
+    def test_nixos_reconcile_stops_before_the_marker_without_the_host_account(self) -> None:
+        for account, linger, shift in (
+            (None, True, 0),
+            (self.entry, False, 0),
+            (self.entry, True, 65536),
+        ):
+            with self.subTest(account=account, linger=linger, shift=shift):
+                paths = self.nixos(linger=linger, shift=shift)
+                self.calls.clear()
+                with (
+                    mock.patch.object(
+                        operations.inspection, "inspect_account", return_value=account
+                    ),
+                    redirect_stderr(StringIO()),
+                    self.assertRaisesRegex(
+                        operations.RunnerError, "services.gitlab-runnerctl.instances"
+                    ),
+                ):
+                    operations.reconcile(self.instance, self.platform, paths=paths)
+                self.assertEqual(self.calls, [])
+                self.assertFalse(self.pending.exists())
+                shutil.rmtree(paths.linger, ignore_errors=True)
 
     def test_first_reconcile_reports_every_stage(self) -> None:
         rendered = StringIO()

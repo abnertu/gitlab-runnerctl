@@ -95,8 +95,13 @@ def _dispatch(args: argparse.Namespace) -> int:
         print(diagnostics.styled("GitLab Runner configuration is valid", "1;32"))
         return 0
 
-    instance = operations.select_instance(instances, args.instance)
     platform = platform_paths(args.platform or detect_platform())
+    instance = operations.prepare_instance(
+        args.instance,
+        args.command,
+        operations.select_instance(instances, args.instance),
+        platform,
+    )
     if args.command == "check":
         operations.check(args.instance, instance, platform)
     elif args.command == "preflight":

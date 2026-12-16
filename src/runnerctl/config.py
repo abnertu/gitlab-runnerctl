@@ -39,8 +39,6 @@ SCHEMA: dict[str, Any] = {
 }
 REQUIRED = {
     "provider": None,
-    "uid": None,
-    "subordinate_id_start": None,
     "gitlab": ("url", "health_url"),
     "runner": (
         "name",
@@ -52,29 +50,57 @@ REQUIRED = {
     ),
 }
 
+# A platform whose accounts come from the host declares them together or not at all.
+IDENTITY_KEYS = ("uid", "subordinate_id_start")
+
 # Absolute host executables and directories for each supported platform.
+# `accounts` names who creates the Runner account and its sub-IDs: runnerctl
+# ("declared") or the host configuration ("host").
+_EXECUTABLES = (
+    "curl",
+    "env",
+    "podman",
+    "ip",
+    "trust",
+    "useradd",
+    "passwd",
+    "usermod",
+    "userdel",
+    "groupdel",
+    "rm",
+    "runuser",
+    "loginctl",
+    "systemctl",
+)
+NIXOS_SYSTEM = "/run/current-system/sw/bin"
 PLATFORMS: dict[str, dict[str, str]] = {
     "arch": {
-        "curl": "/usr/bin/curl",
-        "env": "/usr/bin/env",
-        "podman": "/usr/bin/podman",
+        "name": "arch",
+        "accounts": "declared",
+        "path": "/usr/bin",
+        **{name: f"/usr/bin/{name}" for name in _EXECUTABLES},
         "podmanSocketUnit": "/usr/lib/systemd/user/podman.socket",
-        "ip": "/usr/bin/ip",
         "aardvarkDns": "/usr/lib/podman/aardvark-dns",
-        "trust": "/usr/bin/trust",
-        "useradd": "/usr/bin/useradd",
-        "passwd": "/usr/bin/passwd",
-        "usermod": "/usr/bin/usermod",
-        "userdel": "/usr/bin/userdel",
-        "groupdel": "/usr/bin/groupdel",
-        "rm": "/usr/bin/rm",
-        "runuser": "/usr/bin/runuser",
-        "loginctl": "/usr/bin/loginctl",
-        "systemctl": "/usr/bin/systemctl",
         "caAnchorDirectory": "/etc/ca-certificates/trust-source/anchors",
         "containerCertsDirectory": "/etc/containers/certs.d",
     },
+    "nixos": {
+        "name": "nixos",
+        "accounts": "host",
+        # The setuid newuidmap and newgidmap of rootless Podman live in /run/wrappers/bin.
+        "path": f"/run/wrappers/bin:{NIXOS_SYSTEM}",
+        **{name: f"{NIXOS_SYSTEM}/{name}" for name in _EXECUTABLES},
+        "podmanSocketUnit": "/etc/systemd/user/podman.socket",
+        # The NixOS module links the aardvark-dns of the configured Podman here.
+        "aardvarkDns": "/etc/gitlab-runnerctl/aardvark-dns",
+        # The platform rejects a GitLab CA, so runnerctl writes no file in these.
+        "caAnchorDirectory": "/etc/gitlab-runnerctl/anchors",
+        "containerCertsDirectory": "/etc/containers/certs.d",
+    },
 }
+
+# The NixOS option that declares the instances whose accounts the host creates.
+HOST_DECLARATION = "services.gitlab-runnerctl.instances"
 
 
 @dataclass(frozen=True)
@@ -179,6 +205,10 @@ def load_document(path: Path) -> dict[str, Any]:
         for field in fields or ():
             if field not in merged[key]:
                 raise RunnerError(f"{path.name} is missing required key: {key}.{field}")
+    declared = [key for key in IDENTITY_KEYS if key in merged]
+    if len(declared) == 1:
+        missing = next(key for key in IDENTITY_KEYS if key not in declared)
+        raise RunnerError(f"{path.name} is missing required key: {missing}")
     if merged["provider"] not in PROVIDERS:
         raise RunnerError(f"{path.name} uses unsupported provider: {merged['provider']}")
     return merged
@@ -191,17 +221,18 @@ def normalize(name: str, document: dict[str, Any]) -> dict[str, Any]:
             f"invalid instance name {name}: use [a-z][a-z0-9-] and at most 18 characters"
         )
     user = f"gitlab-runner-{name}"
-    ids = {"start": document["subordinate_id_start"], "count": SUBORDINATE_ID_COUNT}
+    start = document.get("subordinate_id_start")
+    ids = None if start is None else {"start": start, "count": SUBORDINATE_ID_COUNT}
     gitlab = document["gitlab"]
     runner = document["runner"]
     network = document.get("network", {})
     instance = {
         "account": {
             "user": user,
-            "uid": document["uid"],
+            "uid": document.get("uid"),
             "home": f"/home/{user}",
-            "subUid": dict(ids),
-            "subGid": dict(ids),
+            "subUid": None if ids is None else dict(ids),
+            "subGid": None if ids is None else dict(ids),
         },
         "gitlab": {
             "url": gitlab["url"],
