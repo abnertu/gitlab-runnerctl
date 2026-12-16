@@ -1,7 +1,7 @@
 # Operation
 
 ```bash
-runnerctl -c frontend.toml -c dotnet.toml [--platform arch] [--verbose] <command> [instance]
+runnerctl -c frontend.toml -c dotnet.toml [--platform arch|nixos] [--verbose] <command> [instance]
 ```
 
 Pass every instance file on each call, so that runnerctl checks names and IDs across the whole set.

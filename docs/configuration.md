@@ -48,8 +48,8 @@ allowed_services = []
 | --- | --- | --- |
 | `extends` | no | The base file, relative to the instance file. |
 | `provider` | yes | The CI provider. Only `gitlab` is supported. |
-| `uid` | yes | The UID of the instance account. |
-| `subordinate_id_start` | yes | The first subordinate UID and GID. Each instance gets 65536 IDs. |
+| `uid` | on Arch | The UID of the instance account. |
+| `subordinate_id_start` | on Arch | The first subordinate UID and GID. Each instance gets 65536 IDs. |
 | `gitlab.url` | yes | The HTTPS URL of GitLab. |
 | `gitlab.health_url` | yes | An HTTPS URL on the same hostname, for the health probe. |
 | `gitlab.ca_certificate` | no | A `.crt` or `.pem` CA file, relative to the file that declares it. |
@@ -63,12 +63,29 @@ allowed_services = []
 | `network.required_interface` | no | A network interface that must be up before reconciliation. |
 | `network.dns` | no | The IP address of the DNS server for job containers. |
 
+Declare `uid` and `subordinate_id_start` together, or omit both.
+On NixOS, omit both. runnerctl then reads the UID from passwd and the range from `/etc/subuid` and `/etc/subgid`.
+On Arch, a command other than `validate` rejects an instance without them.
+
 runnerctl derives these values. A declaration cannot change them:
 
 - The account `gitlab-runner-<instance>` with the home `/home/gitlab-runner-<instance>`.
 - The user unit `gitlab-runner-<instance>.service`.
 - `concurrent = 1`, so each instance runs one job at a time.
 - The pinned manager image and the pull policy `if-not-present`.
+
+## Templates
+
+`templates/` holds one template for each known kind of runner:
+
+| Template | Jobs |
+| --- | --- |
+| `frontend.toml` | Node.js, Playwright and curl. |
+| `dotnet.toml` | The .NET SDK, runtime and ASP.NET images, with SQL Server services. |
+
+A template holds only the `[runner]` table.
+On NixOS, name the template in the module. See [NixOS](nixos.md).
+On Arch, copy a template into an instance file. Then add `extends`, `uid` and `subordinate_id_start`.
 
 ## Validation
 
@@ -79,6 +96,7 @@ It reads only the instance files, the base files and the CA files. It rejects th
 - two files with the same name, or a file without the `.toml` suffix;
 - a UID that two instances declare;
 - subordinate ID ranges that overlap;
+- only one of `uid` and `subordinate_id_start`;
 - GitLab URLs without HTTPS, or on different hostnames;
 - an image without a registry and a tag or digest, or with the tag `latest`;
 - a default job image that matches no pattern of `allowed_images`;

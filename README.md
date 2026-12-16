@@ -20,7 +20,7 @@ In the recording, a local HTTPS endpoint stands in for GitLab, and no registrati
 
 Requirements:
 
-- Arch Linux, the only supported host platform;
+- Arch Linux or NixOS (see [NixOS](docs/nixos.md));
 - Podman 4.2.0 or later, with aardvark-dns later than 1.10.0;
 - systemd with user managers;
 - Python 3.13 or later, and [nix-adapter](https://github.com/abnertu/nix-adapter) 0.9.0 or later.
@@ -108,6 +108,7 @@ sudo runnerctl -c frontend.toml -c dotnet.toml verify frontend
 | [Operation](docs/operation.md) | Plan, reconcile, register, verify and inspect an instance. |
 | [Removal](docs/removal.md) | Purge an instance, remove it completely, and recover from an interrupted removal. |
 | [Diagnostics](docs/diagnostics.md) | Verbose output, colors, JSON plans and redaction. |
+| [NixOS](docs/nixos.md) | The NixOS module, templates, switch behavior and limits. |
 
 ## License
 

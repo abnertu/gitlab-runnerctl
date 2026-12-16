@@ -11,6 +11,7 @@ gitlab-runnerctl converges dedicated rootless Podman GitLab Runner instances on 
 - Keep the token out of argv, logs, progress output and error messages.
 - Use only the lock `/run/lock/runnerctl.lock`, with the label `Runner operation`. Never share a lock with another tool.
 - Keep each instance on its own account, with `concurrent = 1`.
+- On the `nixos` platform, the NixOS configuration owns the account, its sub-ID ranges and linger. runnerctl only checks them.
 - Write the pending marker before the first trust, configuration, unit, image or service change of a `reconcile`. Account, sub-ID and user-manager preparation come before it, and they are idempotent.
 - Clear the marker only after the service runs as declared.
 - `reconcile`, `purge`, `remove`, `register` and `verify` change live host state. Get the user's go-ahead before you run them on a real host.
