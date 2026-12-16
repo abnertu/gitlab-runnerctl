@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.0 (2026-12-16)
+
+### Features
+
+- **platform**: Add the nixos platform with host-allocated account IDs
+- **templates**: Add the frontend and dotnet Runner templates
+- **nix**: Add a NixOS module, nix fmt and lint for every Nix file
+
+### Fixes
+
+- **ci**: Publish a release only after its commit validates
+
+### Documentation
+
+- **readme**: Drop the recorder link and the speed from the demo caption
+- **license**: State the license as GPL-3.0-or-later
+- Describe the NixOS module, the templates and optional IDs
+
 ## 0.4.6 (2026-12-09)
 
 ### Fixes
