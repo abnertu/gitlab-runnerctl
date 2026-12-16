@@ -1,0 +1,172 @@
+# NixOS module: NixOS owns the Runner accounts, their sub-IDs, linger and Podman.
+# runnerctl owns the Runner config, the user unit, the image and the service.
+{ self }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  inherit (lib)
+    mapAttrs'
+    mkEnableOption
+    mkIf
+    mkOption
+    nameValuePair
+    types
+    ;
+
+  cfg = config.services.gitlab-runnerctl;
+  toml = pkgs.formats.toml { };
+
+  templates = {
+    dotnet = ../templates/dotnet.toml;
+    frontend = ../templates/frontend.toml;
+  };
+
+  account = name: "gitlab-runner-${name}";
+
+  # Shared settings, then the template, then the instance: the most specific value wins.
+  merged =
+    instance:
+    lib.foldl' lib.recursiveUpdate { } [
+      cfg.settings
+      (lib.optionalAttrs (instance.template != null) (
+        builtins.fromTOML (builtins.readFile templates.${instance.template})
+      ))
+      instance.settings
+    ];
+
+  instanceFiles = lib.mapAttrs (
+    name: instance: toml.generate "${name}.toml" (merged instance)
+  ) cfg.instances;
+
+  configArguments = lib.concatMapStringsSep " " (name: "-c /etc/gitlab-runnerctl/${name}.toml") (
+    lib.attrNames cfg.instances
+  );
+
+  # Pass every declared instance, unless the caller names its own files.
+  # argparse also accepts the abbreviations of --config, such as --conf.
+  runnerctl = pkgs.writeShellApplication {
+    name = "runnerctl";
+    text = ''
+      for argument in "$@"; do
+        case "$argument" in
+          -c* | --c*)
+            exec ${lib.getExe' cfg.package "runnerctl"} "$@"
+            ;;
+        esac
+      done
+
+      exec ${lib.getExe' cfg.package "runnerctl"} ${configArguments} "$@"
+    '';
+  };
+
+  instanceModule = {
+    options = {
+      template = mkOption {
+        type = types.nullOr (types.enum (lib.attrNames templates));
+        default = null;
+        description = "The Runner template that this instance starts from.";
+      };
+
+      settings = mkOption {
+        inherit (toml) type;
+        default = { };
+        description = "Instance keys, as in an instance file. They override the template and the shared settings.";
+      };
+    };
+  };
+in
+{
+  options.services.gitlab-runnerctl = {
+    enable = mkEnableOption "dedicated rootless Podman GitLab Runner instances";
+
+    package = mkOption {
+      type = types.package;
+      default = self.packages.${pkgs.stdenv.hostPlatform.system}.runnerctl;
+      defaultText = lib.literalExpression "gitlab-runnerctl.packages.\${system}.runnerctl";
+      description = "The runnerctl package.";
+    };
+
+    settings = mkOption {
+      inherit (toml) type;
+      default = { };
+      example = {
+        provider = "gitlab";
+        gitlab = {
+          url = "https://gitlab.example";
+          health_url = "https://gitlab.example/users/sign_in";
+        };
+      };
+      description = "Keys that every instance shares, such as `provider`, `gitlab` and `network`.";
+    };
+
+    instances = mkOption {
+      type = types.attrsOf (types.submodule instanceModule);
+      default = { };
+      description = "The Runner instances. Each name gives the account `gitlab-runner-<name>`.";
+    };
+  };
+
+  config = mkIf cfg.enable {
+    assertions = lib.mapAttrsToList (name: instance: {
+      assertion = !(merged instance ? uid || merged instance ? subordinate_id_start);
+      message = "services.gitlab-runnerctl.instances.${name}: NixOS allocates uid and subordinate_id_start; remove them.";
+    }) cfg.instances;
+
+    virtualisation.podman.enable = true;
+
+    users.users = mapAttrs' (
+      name: _:
+      nameValuePair (account name) {
+        isSystemUser = true;
+        group = account name;
+        home = "/home/${account name}";
+        createHome = true;
+        linger = true;
+        autoSubUidGidRange = true;
+      }
+    ) cfg.instances;
+
+    users.groups = mapAttrs' (name: _: nameValuePair (account name) { }) cfg.instances;
+
+    environment.etc = {
+      "gitlab-runnerctl/aardvark-dns".source =
+        "${config.virtualisation.podman.package}/libexec/podman/aardvark-dns";
+    }
+    // mapAttrs' (
+      name: file: nameValuePair "gitlab-runnerctl/${name}.toml" { source = file; }
+    ) instanceFiles;
+
+    environment.systemPackages = [ runnerctl ];
+
+    # One unit reconciles the instances in turn: the runnerctl lock does not wait.
+    systemd.services.gitlab-runnerctl = {
+      description = "Reconcile the GitLab Runner instances";
+      wantedBy = [ "multi-user.target" ];
+      wants = [ "network-online.target" ];
+      after = [
+        "network-online.target"
+        "linger-users.service"
+      ];
+      restartTriggers = [ cfg.package ] ++ lib.attrValues instanceFiles;
+
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+      };
+
+      # A failed instance does not stop the next one; the unit fails at the end.
+      script = ''
+        failed=0
+        for name in ${lib.escapeShellArgs (lib.attrNames cfg.instances)}; do
+          ${lib.getExe runnerctl} reconcile "$name" || failed=1
+        done
+
+        exit "$failed"
+      '';
+    };
+  };
+}
