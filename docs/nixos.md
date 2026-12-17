@@ -15,7 +15,7 @@ Add the flake input and import the module:
 
 ```nix
 # flake.nix
-inputs.gitlab-runnerctl.url = "github:abnertu/gitlab-runnerctl/v0.5.0";
+inputs.gitlab-runnerctl.url = "github:abnertu/gitlab-runnerctl/v0.6.0";
 ```
 
 ```nix
@@ -50,7 +50,7 @@ inputs.gitlab-runnerctl.url = "github:abnertu/gitlab-runnerctl/v0.5.0";
 | `enable` | Declare the instances, their accounts and Podman. |
 | `package` | The runnerctl package. The default is the package of this flake. |
 | `settings` | Keys that every instance shares, such as `provider`, `gitlab` and `network`. |
-| `instances.<name>.template` | A template from `templates/`: `frontend` or `dotnet`. The default is none. |
+| `instances.<name>.template` | A template from `templates/`: `frontend`, `dotnet` or `fullstack`. The default is none. |
 | `instances.<name>.settings` | Instance keys, as in an instance file. |
 
 An instance key replaces the template key, and a template key replaces the shared key. Tables merge key by key.

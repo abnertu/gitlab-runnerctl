@@ -109,6 +109,7 @@ sudo runnerctl -c frontend.toml -c dotnet.toml verify frontend
 | [Removal](docs/removal.md) | Purge an instance, remove it completely, and recover from an interrupted removal. |
 | [Diagnostics](docs/diagnostics.md) | Verbose output, colors, JSON plans and redaction. |
 | [NixOS](docs/nixos.md) | The NixOS module, templates, switch behavior and limits. |
+| [CI jobs](docs/ci-jobs.md) | Job patterns for the `fullstack` template: tags, toolchains, browsers, services and caches. |
 
 ## License
 

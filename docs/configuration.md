@@ -32,7 +32,7 @@ subordinate_id_start = 165536
 
 [runner]
 name = "A-frontend-podman"
-cpus = "2"
+cpus = "3"
 memory = "4g"
 shm_size_bytes = 1073741824
 default_job_image = "docker.io/library/node:22.22.0-bookworm"
@@ -56,6 +56,8 @@ allowed_services = []
 | `runner.name` | yes | The name of the runner in its configuration. |
 | `runner.cpus` | yes | The CPU limit of a job container, as a string. |
 | `runner.memory` | yes | The memory limit of a job container, such as `4g`. |
+| `runner.service_cpus` | no | The CPU limit of each service container, as a string. The default is no limit. |
+| `runner.service_memory` | no | The memory limit of each service container, such as `512m`. The default is no limit. |
 | `runner.shm_size_bytes` | yes | The size of `/dev/shm` in a job container, in bytes. |
 | `runner.default_job_image` | yes | The image of a job that names none. |
 | `runner.allowed_images` | yes | The patterns of the images that a job can use. |
@@ -73,15 +75,21 @@ runnerctl derives these values. A declaration cannot change them:
 - The user unit `gitlab-runner-<instance>.service`.
 - `concurrent = 1`, so each instance runs one job at a time.
 - The pinned manager image and the pull policy `if-not-present`.
+- `services_limit = 0` when `allowed_services` is empty, so a job that names a service fails.
+  GitLab Runner allows every service image when its allowlist is empty.
 
 ## Templates
 
 `templates/` holds one template for each known kind of runner:
 
-| Template | Jobs |
-| --- | --- |
-| `frontend.toml` | Node.js, Playwright and curl. |
-| `dotnet.toml` | The .NET SDK, runtime and ASP.NET images, with SQL Server services. |
+| Template | Images | Services | Job | Each service |
+| --- | --- | --- | --- | --- |
+| `frontend.toml` | Node.js, Playwright and curl | none | 3 CPUs, 4g | |
+| `dotnet.toml` | .NET SDK, runtime and ASP.NET | none | 3 CPUs, 3g | |
+| `fullstack.toml` | .NET SDK, Playwright, Playwright for .NET and Node.js | PostgreSQL and Redis, by tag or digest | 3 CPUs, 3g | 1 CPU, 512m |
+
+Each template sets `/dev/shm` to 1 GiB. The header of each template lists the image patterns.
+[CI jobs](ci-jobs.md) shows the job patterns for `fullstack`.
 
 A template holds only the `[runner]` table.
 On NixOS, name the template in the module. See [NixOS](nixos.md).
@@ -100,6 +108,7 @@ It reads only the instance files, the base files and the CA files. It rejects th
 - GitLab URLs without HTTPS, or on different hostnames;
 - an image without a registry and a tag or digest, or with the tag `latest`;
 - a default job image that matches no pattern of `allowed_images`;
+- a CPU limit that is not a positive number, or a memory limit that is not a positive size;
 - a CA file that is missing or has another suffix.
 
 Each other command validates the whole set first. So pass every instance file on each call.
