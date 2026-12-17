@@ -241,6 +241,9 @@ def render_artifacts(instance: dict[str, Any]) -> dict[str, Any]:
         f"    allowed_images = {toml_array(runner['allowedImages'])}",
         f"    allowed_services = {toml_array(runner['allowedServices'])}",
     ]
+    if not runner["allowedServices"]:
+        # GitLab Runner reads an empty allowlist as "allow all".
+        template.append("    services_limit = 0")
     if dns is not None:
         template.append(f"    dns = [{toml_string(dns)}]")
     hostname = re.match(r"https://([^/:]+)", gitlab["url"])

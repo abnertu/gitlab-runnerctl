@@ -13,6 +13,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from io import StringIO
@@ -179,6 +180,19 @@ class RunnerControlTests(unittest.TestCase):
             'tls-ca-file = "/etc/gitlab-runner/certs/gitlab.example.crt"',
             rendered,
         )
+
+    def test_empty_service_allowlist_rejects_every_service(self) -> None:
+        # GitLab Runner allows any service when allowed_services is empty.
+        metadata = {"token": "test-only-value"}
+        for name, limit in (("frontend", 0), ("dotnet", None)):
+            instance = self.instances[name]
+            for rendered in (
+                self.runnerctl.render_registration_template(instance),
+                self.runnerctl.render_config(instance, metadata),
+            ):
+                docker = tomllib.loads(rendered)["runners"][0]["docker"]
+                with self.subTest(name=name, rendered=rendered[:12]):
+                    self.assertEqual(docker.get("services_limit"), limit)
 
     def test_registration_metadata_rejects_multiple_runners(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
