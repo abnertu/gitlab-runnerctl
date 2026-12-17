@@ -90,6 +90,7 @@
                         settings.runner.memory = "8g";
                       };
                       instances.dotnet.template = "dotnet";
+                      instances.i3s.template = "fullstack";
                     };
                   }
                 ];
@@ -120,16 +121,20 @@
                 accounts = builtins.toJSON {
                   frontend = account "frontend";
                   dotnet = account "dotnet";
+                  i3s = account "i3s";
                 };
                 frontend = file "frontend";
                 dotnet = file "dotnet";
+                i3s = file "i3s";
                 template = ./templates/frontend.toml;
+                fullstack = ./templates/fullstack.toml;
               }
               ''
                 # runnerctl names an instance after its file, as /etc/gitlab-runnerctl does.
                 cp "$frontend" frontend.toml
                 cp "$dotnet" dotnet.toml
-                runnerctl --platform nixos --conf frontend.toml --config=dotnet.toml validate
+                cp "$i3s" i3s.toml
+                runnerctl --platform nixos --conf frontend.toml --config=dotnet.toml -c i3s.toml validate
                 python - <<'EOF'
                 import json, os, tomllib
 
@@ -141,6 +146,9 @@
                 for key, value in template["runner"].items():
                     if key != "memory":
                         assert frontend["runner"][key] == value, key
+                i3s = tomllib.load(open("i3s.toml", "rb"))
+                fullstack = tomllib.load(open(os.environ["fullstack"], "rb"))
+                assert i3s["runner"] == fullstack["runner"]
                 for name, account in json.loads(os.environ["accounts"]).items():
                     user = f"gitlab-runner-{name}"
                     assert account == {

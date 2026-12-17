@@ -1,10 +1,13 @@
-# Runner template for frontend jobs: Node.js, Playwright and curl.
+# Runner template for frontend jobs.
+#   Images:    docker.io/library/node, mcr.microsoft.com/playwright, docker.io/curlimages/curl
+#   Services:  none; jobs that name a service fail
+#   Resources: job 3 CPUs, 4g memory, 1 GiB /dev/shm
 # The NixOS module merges it into an instance. On another platform, copy it
 # into an instance file and add `extends`, `uid` and `subordinate_id_start`.
 
 [runner]
 name = "A-frontend-podman"
-cpus = "2"
+cpus = "3"
 memory = "4g"
 shm_size_bytes = 1073741824
 default_job_image = "docker.io/library/node:22.22.0-bookworm"

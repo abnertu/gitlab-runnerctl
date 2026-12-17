@@ -1,11 +1,14 @@
-# Runner template for .NET jobs: SDK, runtime and ASP.NET images, and SQL Server services.
+# Runner template for .NET jobs.
+#   Images:    mcr.microsoft.com/dotnet/sdk, mcr.microsoft.com/dotnet/runtime, mcr.microsoft.com/dotnet/aspnet
+#   Services:  none; jobs that name a service fail
+#   Resources: job 3 CPUs, 3g memory, 1 GiB /dev/shm
 # The NixOS module merges it into an instance. On another platform, copy it
 # into an instance file and add `extends`, `uid` and `subordinate_id_start`.
 
 [runner]
 name = "A-dotnet-podman"
-cpus = "4"
-memory = "6g"
+cpus = "3"
+memory = "3g"
 shm_size_bytes = 1073741824
 default_job_image = "mcr.microsoft.com/dotnet/sdk:10.0.302-noble"
 allowed_images = [
@@ -13,4 +16,4 @@ allowed_images = [
   "mcr.microsoft.com/dotnet/runtime:*",
   "mcr.microsoft.com/dotnet/aspnet:*",
 ]
-allowed_services = ["mcr.microsoft.com/mssql/server:*"]
+allowed_services = []

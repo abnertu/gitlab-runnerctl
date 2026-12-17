@@ -1,0 +1,28 @@
+# Runner template for jobs that mix .NET, Node.js, browsers and databases.
+#   Images:    mcr.microsoft.com/dotnet/sdk, mcr.microsoft.com/playwright,
+#              mcr.microsoft.com/playwright/dotnet, docker.io/library/node
+#   Services:  docker.io/library/postgres and docker.io/library/redis, by tag or digest
+#   Resources: job 3 CPUs, 3g memory, 1 GiB /dev/shm; each service 1 CPU, 512m memory
+# The NixOS module merges it into an instance. On another platform, copy it
+# into an instance file and add `extends`, `uid` and `subordinate_id_start`.
+
+[runner]
+name = "A-fullstack-podman"
+cpus = "3"
+memory = "3g"
+service_cpus = "1"
+service_memory = "512m"
+shm_size_bytes = 1073741824
+default_job_image = "mcr.microsoft.com/dotnet/sdk:10.0.405-noble"
+allowed_images = [
+  "mcr.microsoft.com/dotnet/sdk:*",
+  "mcr.microsoft.com/playwright:*",
+  "mcr.microsoft.com/playwright/dotnet:*",
+  "docker.io/library/node:*",
+]
+allowed_services = [
+  "docker.io/library/postgres:*",
+  "docker.io/library/postgres@sha256:*",
+  "docker.io/library/redis:*",
+  "docker.io/library/redis@sha256:*",
+]

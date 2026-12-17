@@ -23,6 +23,7 @@ let
   templates = {
     dotnet = ../templates/dotnet.toml;
     frontend = ../templates/frontend.toml;
+    fullstack = ../templates/fullstack.toml;
   };
 
   account = name: "gitlab-runner-${name}";
