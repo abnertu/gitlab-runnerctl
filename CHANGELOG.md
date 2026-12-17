@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.0 (2026-12-17)
+
+### Features
+
+- **nix**: Validate the instance files at build time (breaking)
+
+### Fixes
+
+- **config**: Accept only plain decimals from 0.01 to 1000 as CPU limits (breaking)
+
 ## 0.6.0 (2026-12-17)
 
 ### Features
