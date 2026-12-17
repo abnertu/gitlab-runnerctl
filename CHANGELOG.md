@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.0 (2026-12-17)
+
+### Features
+
+- **config**: Add runner.service_cpus and runner.service_memory
+- **templates**: Tune frontend and dotnet, add the fullstack template (breaking)
+
+### Fixes
+
+- **config**: Render services_limit = 0 when allowed_services is empty (breaking)
+
+### Documentation
+
+- Describe the service keys, the fullstack template and CI job patterns
+
 ## 0.5.0 (2026-12-16)
 
 ### Features
