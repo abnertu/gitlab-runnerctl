@@ -171,7 +171,8 @@ def prepare_instance(
     """The instance that `command` acts on, with the UID and sub-ID ranges of its account.
 
     On a platform whose host creates accounts, an instance without a UID takes
-    the UID from passwd and the ranges from the sub-ID files. Raise
+    the UID from passwd and the ranges from the sub-ID files. There, `remove`
+    acts on a declared instance before its declaration goes. Raise
     `RunnerError` before any host change if the platform does not support
     `command` or the instance, or if a command other than `status` lacks the
     account or its ranges.
@@ -183,9 +184,10 @@ def prepare_instance(
                 f"{account['user']} needs uid and subordinate_id_start on {platform['name']}"
             )
         return instance
-    if command in ("purge", "remove"):
+    if command == "purge":
         raise RunnerError(
-            f"{command} is not available on NixOS; drop the instance from the NixOS configuration"
+            "purge is not available on NixOS; run remove, then drop the instance"
+            " from the NixOS configuration"
         )
     if instance["gitlab"]["caCertificate"] is not None:
         raise RunnerError(

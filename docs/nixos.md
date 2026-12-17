@@ -4,8 +4,8 @@ On NixOS, the module `nixosModules.default` declares the instances. NixOS and ru
 
 | Owner | Items |
 | --- | --- |
-| NixOS | The account, its group, its home, its UID, its sub-ID ranges, linger and Podman. |
-| runnerctl | The Runner configuration, the user unit, the manager image, the service and the registration. |
+| NixOS | The account, its group, its UID, its sub-ID ranges, linger and Podman. NixOS creates the home. |
+| runnerctl | The Runner configuration, the user unit, the manager image, the service and the registration. `remove` deletes the home. |
 
 You declare no UID and no sub-ID range. NixOS gives each account a system UID in 400–999 and a range of 65536 sub-IDs.
 
@@ -15,7 +15,7 @@ Add the flake input and import the module:
 
 ```nix
 # flake.nix
-inputs.gitlab-runnerctl.url = "github:abnertu/gitlab-runnerctl/v0.7.0";
+inputs.gitlab-runnerctl.url = "github:abnertu/gitlab-runnerctl/v0.8.0";
 ```
 
 ```nix
@@ -82,14 +82,37 @@ sudo --preserve-env=GITLAB_RUNNER_TOKEN runnerctl register frontend
 sudo runnerctl verify frontend
 ```
 
+## Remove an instance
+
+Remove an instance before you drop its declaration:
+
+```bash
+sudo runnerctl remove frontend
+sudo runnerctl remove frontend --yes
+```
+
+1. Run `remove`. The first command shows the preview. The second command removes the instance.
+2. Drop the instance from the NixOS configuration.
+3. Run `nixos-rebuild switch`.
+
+`remove` stops the user manager and kills every process of the UID and its sub-UID range.
+Then it deletes the GitLab runner, `config.toml` and the home.
+It keeps the account, its group, its sub-ID ranges and linger. NixOS deletes them at the switch.
+
+A switch before the drop creates the home again.
+A boot, or a switch that runs `gitlab-runnerctl.service`, also starts the instance again.
+In both cases, run `remove` again.
+
+If you dropped the declaration first, add it back.
+Then run `nixos-rebuild switch`.
+Then remove the instance.
+
 ## Limits
 
 The `nixos` platform refuses these operations before any change:
 
 - `gitlab.ca_certificate`. Trust the CA in the NixOS configuration. An assertion rejects it at build time.
-- `purge` and `remove`. Drop the instance from the NixOS configuration.
-
-When you drop an instance, NixOS removes its account. runnerctl does not remove its home or its GitLab registration.
+- `purge`. A switch or a boot starts a declared instance again. To remove an instance, see [Remove an instance](#remove-an-instance).
 
 NixOS keeps each UID in `/var/lib/nixos/uid-map`. Keep that directory with `/home` in your backups.
 If an account gets a new UID, its home has a foreign owner, and `reconcile` stops.

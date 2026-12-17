@@ -344,14 +344,12 @@ class InspectionCliTests(unittest.TestCase):
                 self.assertIn("account=present, subids=drifted", output)
                 self.invoke("plan", expected=1)
 
-    def test_nixos_refuses_the_ca_purge_and_remove_before_any_change(self):
+    def test_nixos_refuses_the_ca_and_purge_before_any_change(self):
         self.ready()
         self.on_nixos()
         before = self.host_snapshot()
-        for command in ("purge", "remove"):
-            with self.subTest(command=command):
-                _, error = self.invoke(command, expected=1)
-                self.assertIn("drop the instance from the NixOS configuration", error)
+        _, error = self.invoke("purge", expected=1)
+        self.assertIn("purge is not available on NixOS; run remove, then drop the instance", error)
         declaration = self.input.read_text()
         (self.root / "ca.crt").write_text("certificate")
         self.input.write_text(declaration + '\n[gitlab]\nca_certificate = "ca.crt"\n')

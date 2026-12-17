@@ -67,8 +67,16 @@ The token then stays in `config.toml`.
 `--keep-gitlab` skips the GitLab deletion.
 Use it only after you confirm that the runner is gone in GitLab.
 
-Delete the instance declaration after removal.
+Drop the instance declaration after removal.
 A later `reconcile` of a declared instance creates the account again.
+
+On NixOS, the NixOS configuration owns the account, its group, its sub-ID ranges and linger.
+There, `remove` keeps them.
+It does not need `userdel` or `groupdel`.
+It does steps 1–3 without the linger change.
+Then it deletes the home.
+It makes no refusal about the group.
+[NixOS](nixos.md#remove-an-instance) gives the order of the removal and the declaration drop.
 
 ## Registry certificate directory
 

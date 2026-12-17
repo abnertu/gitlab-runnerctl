@@ -8,6 +8,7 @@ import errno
 import grp
 import os
 import pwd
+import re
 import shutil
 import signal
 import subprocess
@@ -22,7 +23,7 @@ import test_inspection as support
 from nix_adapter import remove_subordinate_range
 
 from runnerctl import cli, diagnostics, inspection, operations, removal
-from runnerctl.config import load_instances
+from runnerctl.config import PLATFORMS, load_instances
 from runnerctl.model import gitlab_hostname
 
 TOKEN = "glrt-synthetic_Removal-Token"
@@ -33,8 +34,11 @@ FOREIGN_UID = 54321
 class Host:
     """A fully provisioned synthetic instance behind every removal seam."""
 
-    def __init__(self, case: unittest.TestCase, *, certificates: bool | str = False):
+    def __init__(
+        self, case: unittest.TestCase, *, certificates: bool | str = False, nixos: bool = False
+    ):
         self.case = case
+        self.nixos = nixos
         self.f = support.InspectionCliTests()
         self.f.setUp()
         self.stack = ExitStack()
@@ -58,7 +62,13 @@ class Host:
         self.platform = dict(f.platform)
         for name in ("loginctl", "systemctl", "curl", "trust", "userdel", "groupdel", "rm"):
             self.platform[name] = str(f.root / "bin" / name)
-            f.owned(f.root / "bin" / name, b"", 0o755)
+            if not (nixos and name in ("userdel", "groupdel")):
+                f.owned(f.root / "bin" / name, b"", 0o755)
+        if nixos:
+            # The executables stay in the fixture; only the account owner changes.
+            self.platform |= {key: PLATFORMS["nixos"][key] for key in ("name", "accounts")}
+            text = f.input.read_text()
+            f.input.write_text(re.sub(r"(?m)^(uid|subordinate_id_start) = \d+\n", "", text))
         self.proc = self.paths.proc_root
         self.process(1, (0, 0, 0, 0))
         (self.proc / "1/mountinfo").write_text("21 1 0:20 / / rw - ext4 /dev/root rw\n")
@@ -248,7 +258,8 @@ class Host:
         return subprocess.CompletedProcess(argv, 0, "", "")
 
     def invoke(self, *flags, expected=0):
-        args = ["runnerctl", "--platform", "arch", "-c", str(self.f.input), "remove", "frontend"]
+        platform = "nixos" if self.nixos else "arch"
+        args = ["runnerctl", "--platform", platform, "-c", str(self.f.input), "remove", "frontend"]
         stdout, stderr = StringIO(), StringIO()
         redacted = diagnostics.redacted
         with (
@@ -398,6 +409,98 @@ class RemovalTests(unittest.TestCase):
         self.assertEqual((host.calls, host.signals, host.sleeps), ([], [], 0))
         self.assertEqual(host.locked, 1)
         self.assertIn(host.user, host.accounts)
+
+    def test_nixos_preview_lists_only_the_state_that_runnerctl_owns(self):
+        host = self.host(nixos=True)
+        host.process(700, (host.uid,) * 4)
+        before = host.f.snapshot()
+        output, error = host.invoke(expected=1)
+        self.assertEqual(
+            output.splitlines(),
+            [
+                f"- stop the user manager and kill every process of UID {host.uid}"
+                " and its sub-UID range 165536:65536, including running containers",
+                "- delete GitLab runner 42",
+                f"- delete config {host.config}",
+                f"- delete home {host.home}",
+            ],
+        )
+        self.assertEqual(error, "rerun with --yes to remove frontend\n")
+        self.assertEqual(host.f.snapshot(), before)
+        self.assertEqual((host.calls, host.signals, host.sleeps), ([], [], 0))
+
+    def test_nixos_removal_keeps_what_nixos_owns_and_repeats_unchanged(self):
+        host = self.host(nixos=True)
+        _members(host)
+        _shared_group(host)
+        host.process(700, (host.uid,) * 4)
+        host.process(701, (165536,) * 4)
+        accounts, groups = dict(host.accounts), dict(host.groups)
+        allocations = host.allocations()
+        output, _ = host.invoke("--yes")
+        self.assertEqual(output, "frontend: removed\n")
+        url = "https://gitlab.example/api/v4/runners"
+        self.assertEqual(
+            [(tool, args) for tool, args, _ in host.calls],
+            [
+                ("systemctl", ["stop", f"user@{host.uid}.service"]),
+                ("loginctl", ["terminate-user", host.user]),
+                (
+                    "curl",
+                    "--disable --silent --show-error --request DELETE --data-urlencode token@-"
+                    " --output /dev/null --write-out %{http_code} --connect-timeout 10"
+                    f" --max-time 30 {url}".split(),
+                ),
+                ("rm", ["--recursive", "--one-file-system", "--", str(host.home)]),
+            ],
+        )
+        curl = host.calls[2][2]
+        self.assertEqual(curl["input"], TOKEN)
+        self.assertFalse(curl.get("public", False))
+        self.assertEqual(sorted(host.signals), [(700, signal.SIGTERM), (701, signal.SIGTERM)])
+        self.assertFalse(host.home.exists())
+        self.assertEqual((host.accounts, host.groups), (accounts, groups))
+        self.assertEqual(host.allocations(), allocations)
+        self.assertTrue(host.linger.is_file())
+        host.calls.clear()
+        output, _ = host.invoke("--yes")
+        self.assertEqual(output, "frontend: unchanged\n")
+        self.assertEqual(host.calls, [])
+
+    def test_nixos_a_late_process_or_mount_keeps_the_home(self):
+        cases = {
+            "1 processes of gitlab-runner-frontend are still running": lambda host: host.process(
+                705, (165540,) * 4
+            ),
+            "mount under the Runner home": _mount,
+        }
+        for message, arrange in cases.items():
+            with self.subTest(message=message):
+                host = Host(self, nixos=True)
+                try:
+                    host.after["curl"] = lambda host=host, arrange=arrange: arrange(host)
+                    _, error = host.invoke("--yes", expected=1)
+                    self.assertIn(message, error)
+                    self.assertTrue(host.home.is_dir())
+                    self.assertNotIn("rm", host.tools())
+                finally:
+                    host.close()
+
+    def test_nixos_retry_without_the_home_ends_leftover_processes(self):
+        host = self.host(nixos=True)
+        shutil.rmtree(host.home)
+        host.process(701, (165536,) * 4)
+        output, _ = host.invoke("--yes")
+        self.assertEqual(output, "frontend: removed\n")
+        self.assertEqual(host.signals, [(701, signal.SIGTERM)])
+        self.assertFalse((host.proc / "701").exists())
+
+    def test_nixos_removal_that_leaves_a_process_never_reports_removed(self):
+        host = self.host(nixos=True)
+        host.after["rm"] = lambda: host.process(705, (165540,) * 4)
+        output, error = host.invoke("--yes", expected=1)
+        self.assertNotIn("removed", output)
+        self.assertIn(f"Runner removal left processes of {host.user}", error)
 
     def test_preview_names_kept_runners_unknown_ids_and_observed_scope(self):
         host = self.host()

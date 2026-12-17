@@ -2,6 +2,9 @@
 
 Removal ends the account's processes, deletes the GitLab runner and removes
 the CA copies, subordinate allocations, linger, account, group and home.
+On a platform whose host creates accounts, the host configuration owns the
+account, group, sub-ID ranges and linger, so removal keeps them and deletes
+only the processes, the GitLab runner and the home.
 """
 
 from __future__ import annotations
@@ -84,6 +87,12 @@ class _Observation:
     registration: Literal["present", "absent", "invalid"]
     metadata: dict[str, str] = field(repr=False)
     trust: bool
+    running: bool
+
+    @property
+    def host(self) -> bool:
+        """Whether the host configuration owns the account, its group, sub-IDs and linger."""
+        return self.platform["accounts"] == "host"
 
     @property
     def gitlab(self) -> bool:
@@ -93,6 +102,15 @@ class _Observation:
     @property
     def left(self) -> bool:
         """Whether any host state of the instance remains."""
+        if self.host:
+            return bool(
+                self.running
+                or self.gitlab
+                or self.home_present
+                or self.copies
+                or self.registry
+                or self.blockers
+            )
         return bool(
             self.entry is not None
             or self.group is not None
@@ -207,12 +225,14 @@ def _observe(instance: dict[str, Any], platform: dict[str, str], paths: HostPath
     user, uid = account["user"], account["uid"]
     home = paths.home_root / user
     directory = home / "gitlab-runner/config"
+    host = platform["accounts"] == "host"
     entry = _account(account)
-    group = _group(user, uid, entry)
+    # The host configuration owns the group and linger; removal never touches them.
+    group = None if host else _group(user, uid, entry)
     home_present = _home(home, uid)
     allocations = _allocations(account, paths)
     linger = paths.linger / user
-    lingering = inspection.file_info(linger, 0) is not None
+    lingering = not host and inspection.file_info(linger, 0) is not None
     _mounted(paths, home)
     copies = [path for path in _copy_paths(instance, platform) if inspection.file_info(path, 0)]
     copy = _registry_copy(instance, platform)
@@ -227,7 +247,7 @@ def _observe(instance: dict[str, Any], platform: dict[str, str], paths: HostPath
     others = bool(
         entry is not None or group is not None or home_present or allocations or lingering
     )
-    return _Observation(
+    observed = _Observation(
         instance,
         platform,
         paths,
@@ -246,7 +266,11 @@ def _observe(instance: dict[str, Any], platform: dict[str, str], paths: HostPath
         registration,
         metadata,
         bool(copies or any(markers) or (others and instance["gitlab"].get("caCertificate"))),
+        False,
     )
+    if host:
+        observed.running = bool(_scan(observed, _matcher(observed)))
+    return observed
 
 
 def _require(observed: _Observation, *, keep_gitlab: bool) -> None:
@@ -266,7 +290,7 @@ def _require(observed: _Observation, *, keep_gitlab: bool) -> None:
         "systemctl": observed.entry is not None,
         "curl": delete,
         "trust": observed.trust,
-        "userdel": observed.entry is not None,
+        "userdel": observed.entry is not None and not observed.host,
         "groupdel": observed.group is not None,
         "rm": observed.home_present,
     }
@@ -300,13 +324,14 @@ def _items(observed: _Observation, *, keep_gitlab: bool) -> list[str]:
     items.extend(f"keep {_blocked(path)}" for path in observed.blockers)
     if observed.trust:
         items.append("refresh host trust")
-    items.extend(
-        f"remove sub-ID allocation {path} {value['start']}:{value['count']}"
-        for path, value in observed.allocations.items()
-    )
+    if not observed.host:
+        items.extend(
+            f"remove sub-ID allocation {path} {value['start']}:{value['count']}"
+            for path, value in observed.allocations.items()
+        )
     if observed.linger is not None:
         items.append(f"remove linger {observed.linger}")
-    if observed.entry is not None:
+    if observed.entry is not None and not observed.host:
         items.append(f"delete account {observed.user}")
     if observed.group is not None:
         items.append(f"delete group {observed.user}")
@@ -433,7 +458,8 @@ def _terminate(
 
 def _stop(observed: _Observation, pause: Callable[[float], None], signaller: Signaller) -> None:
     platform, user = observed.platform, observed.user
-    operations.run([platform["loginctl"], "disable-linger", user], public=True)
+    if not observed.host:
+        operations.run([platform["loginctl"], "disable-linger", user], public=True)
     operations.run([platform["systemctl"], "stop", f"user@{observed.uid}.service"], public=True)
     # A user without sessions is not an error.
     operations.run([platform["loginctl"], "terminate-user", user], check=False)
@@ -508,6 +534,8 @@ def _mark_trust(observed: _Observation) -> Path | None:
 def _remove_allocations(observed: _Observation) -> None:
     _mounted(observed.paths, observed.home)
     _raise_remaining(observed, _scan(observed, _matcher(observed)), "are still running")
+    if observed.host:
+        return
     account = observed.instance["account"]
     for attribute, key in _SUBORDINATE:
         path: Path = getattr(observed.paths, attribute)
@@ -519,12 +547,13 @@ def _remove_allocations(observed: _Observation) -> None:
 
 def _remove_identity(observed: _Observation) -> None:
     platform, user = observed.platform, observed.user
-    if observed.entry is not None:
+    if observed.entry is not None and not observed.host:
         argv = [platform["userdel"], "--remove", user]
         if not observed.home_present:
             argv.remove("--remove")
         operations.run(argv, public=True)
-    remove_managed_file(observed.paths.linger / user)
+    if not observed.host:
+        remove_managed_file(observed.paths.linger / user)
     if observed.group is not None:
         try:
             group = grp.getgrnam(user)
@@ -550,12 +579,13 @@ def _blocked(temporary: Path) -> str:
 def _verify(observed: _Observation) -> None:
     after = _observe(observed.instance, observed.platform, observed.paths)
     remaining = {
-        f"account {after.user}": after.entry is not None,
+        f"account {after.user}": after.entry is not None and not after.host,
         f"group {after.user}": after.group is not None,
         f"home {after.home}": after.home_present,
-        "subordinate allocation": bool(after.allocations),
+        "subordinate allocation": bool(after.allocations) and not after.host,
         f"linger {after.paths.linger / after.user}": after.linger is not None,
         "CA copy": bool(after.copies),
+        f"processes of {after.user}": after.running,
     }
     remaining |= {
         f"registry certificate directory {item.directory}": True for item in after.registry
