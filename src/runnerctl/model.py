@@ -7,7 +7,7 @@ import ipaddress
 import json
 import re
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlparse
@@ -16,6 +16,14 @@ from nix_adapter import Conflict, ranges_overlap
 
 RunnerError = Conflict
 
+
+# Plain ASCII decimals only. The Runner parses CPU strings with big.Rat, which
+# rejects "1_0", spaces and non-ASCII digits; exponents such as "1e-30" can
+# truncate to 0 NanoCPUs (no limit), and the int64 NanoCPUs overflow near 9.2e9.
+# 0.01 is the smallest cpu.max quota at the 100 ms period.
+CPU_PATTERN = re.compile(r"[0-9]+(?:\.[0-9]+)?", re.ASCII)
+CPU_MIN = Decimal("0.01")
+CPU_MAX = Decimal("1000")
 
 FIXED_IMAGE_PATTERN = re.compile(
     r"^[a-z0-9.-]+(?::[0-9]+)?/[a-z0-9._/-]+"
@@ -174,12 +182,8 @@ def _check_resources(name: str, runner: dict[str, Any]) -> None:
     for key, value in (("cpus", runner["cpus"]), ("service_cpus", runner["serviceCpus"])):
         if value is None:
             continue
-        try:
-            cpus = Decimal(value)
-        except InvalidOperation as error:
-            raise RunnerError(f"{name} {key} must be positive") from error
-        if not cpus.is_finite() or cpus <= 0:
-            raise RunnerError(f"{name} {key} must be positive")
+        if not CPU_PATTERN.fullmatch(value) or not CPU_MIN <= Decimal(value) <= CPU_MAX:
+            raise RunnerError(f"{name} {key} must be a decimal from {CPU_MIN} to {CPU_MAX}")
     for key, value in (("memory", runner["memory"]), ("service_memory", runner["serviceMemory"])):
         if value is not None and not MEMORY_PATTERN.fullmatch(value):
             raise RunnerError(f"{name} {key} must be a positive size")

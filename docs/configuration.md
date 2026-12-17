@@ -54,9 +54,9 @@ allowed_services = []
 | `gitlab.health_url` | yes | An HTTPS URL on the same hostname, for the health probe. |
 | `gitlab.ca_certificate` | no | A `.crt` or `.pem` CA file, relative to the file that declares it. |
 | `runner.name` | yes | The name of the runner in its configuration. |
-| `runner.cpus` | yes | The CPU limit of a job container, as a string. |
+| `runner.cpus` | yes | The CPU limit of a job container, as a decimal string from `0.01` to `1000`, such as `"0.5"`. |
 | `runner.memory` | yes | The memory limit of a job container, such as `4g`. |
-| `runner.service_cpus` | no | The CPU limit of each service container, as a string. The default is no limit. |
+| `runner.service_cpus` | no | The CPU limit of each service container, in the format of `runner.cpus`. The default is no limit. |
 | `runner.service_memory` | no | The memory limit of each service container, such as `512m`. The default is no limit. |
 | `runner.shm_size_bytes` | yes | The size of `/dev/shm` in a job container, in bytes. |
 | `runner.default_job_image` | yes | The image of a job that names none. |
@@ -108,7 +108,8 @@ It reads only the instance files, the base files and the CA files. It rejects th
 - GitLab URLs without HTTPS, or on different hostnames;
 - an image without a registry and a tag or digest, or with the tag `latest`;
 - a default job image that matches no pattern of `allowed_images`;
-- a CPU limit that is not a positive number, or a memory limit that is not a positive size;
+- a CPU limit that is not a plain decimal from 0.01 to 1000, such as `1e0`, `.5` or `0.001`;
+- a memory limit that is not a positive size;
 - a CA file that is missing or has another suffix.
 
 Each other command validates the whole set first. So pass every instance file on each call.

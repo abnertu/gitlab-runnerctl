@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from runnerctl.config import detect_platform, load_instances
-from runnerctl.model import RunnerError, validate_instances
+from runnerctl.model import RunnerError, toml_string, validate_instances
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -28,7 +28,7 @@ class ConfigTests(unittest.TestCase):
 
     def write(self, name: str, text: str) -> Path:
         path = self.root / name
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
         return path
 
     def load(self, *names: str):
@@ -160,8 +160,11 @@ class ConfigTests(unittest.TestCase):
             ("network", "dns", "::ffff:192.0.2.1", True),
             ("network", "dns", "1::2::3", False),
             ("network", "dns", None, True),
-            ("runner", "cpus", "0", False),
-            ("runner", "cpus", "0.5", True),
+            *(
+                ("runner", key, value, True)
+                for key in ("cpus", "serviceCpus")
+                for value in ("3", "0.5", "2.25", "0.01", "0.125", "1.500", "1000")
+            ),
             ("runner", "memory", "0g", False),
             ("runner", "name", "", False),
             ("runner", "defaultJobImage", "docker.io/library/node:latest", False),
@@ -178,18 +181,38 @@ class ConfigTests(unittest.TestCase):
                     with self.assertRaises(RunnerError):
                         validate_instances({"frontend": instance})
 
-    def test_invalid_service_resources_are_rejected_by_key(self) -> None:
+    def test_invalid_resources_are_rejected_by_key(self) -> None:
         frontend = (self.root / "frontend.toml").read_text()
+        bad_cpus = (
+            "0",
+            "-1",
+            "abc",
+            "1_0",
+            " 1 ",
+            "\uff11",
+            "1e-30",
+            "1e0",
+            "+1",
+            ".5",
+            "1.",
+            "0.001",
+            "0.009",
+            "1000.01",
+            "10000000000",
+        )
         for key, value in (
-            ("service_cpus", "0"),
-            ("service_cpus", "-1"),
-            ("service_cpus", "abc"),
+            *(("cpus", value) for value in bad_cpus),
+            *(("service_cpus", value) for value in bad_cpus),
             ("service_memory", "0g"),
             ("service_memory", "abc"),
             ("service_memory", "4x"),
         ):
             with self.subTest(key=key, value=value):
-                text = frontend.replace("[runner]", f'[runner]\n{key} = "{value}"')
+                line = f"{key} = {toml_string(value)}"
+                if key == "cpus":
+                    text = frontend.replace('cpus = "2"', line)
+                else:
+                    text = frontend.replace("[runner]", f"[runner]\n{line}")
                 path = self.write("frontend.toml", text)
                 with self.assertRaisesRegex(RunnerError, rf"\b{key} must "):
                     validate_instances(load_instances([path]))
