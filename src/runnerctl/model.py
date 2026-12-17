@@ -171,14 +171,18 @@ def _check_images(name: str, instance: dict[str, Any]) -> None:
 def _check_resources(name: str, runner: dict[str, Any]) -> None:
     if runner["concurrent"] != 1:
         raise RunnerError(f"{name} must remain a dedicated concurrent=1 stack")
-    try:
-        cpus = Decimal(runner["cpus"])
-    except InvalidOperation as error:
-        raise RunnerError(f"{name} cpus must be positive") from error
-    if not cpus.is_finite() or cpus <= 0:
-        raise RunnerError(f"{name} cpus must be positive")
-    if not MEMORY_PATTERN.fullmatch(runner["memory"]):
-        raise RunnerError(f"{name} memory must be a positive size")
+    for key, value in (("cpus", runner["cpus"]), ("service_cpus", runner["serviceCpus"])):
+        if value is None:
+            continue
+        try:
+            cpus = Decimal(value)
+        except InvalidOperation as error:
+            raise RunnerError(f"{name} {key} must be positive") from error
+        if not cpus.is_finite() or cpus <= 0:
+            raise RunnerError(f"{name} {key} must be positive")
+    for key, value in (("memory", runner["memory"]), ("service_memory", runner["serviceMemory"])):
+        if value is not None and not MEMORY_PATTERN.fullmatch(value):
+            raise RunnerError(f"{name} {key} must be a positive size")
     if runner["shmSizeBytes"] <= 0:
         raise RunnerError(f"{name} shmSizeBytes must be positive")
 
@@ -241,6 +245,12 @@ def render_artifacts(instance: dict[str, Any]) -> dict[str, Any]:
         f"    allowed_images = {toml_array(runner['allowedImages'])}",
         f"    allowed_services = {toml_array(runner['allowedServices'])}",
     ]
+    for key, value in (
+        ("service_cpus", runner["serviceCpus"]),
+        ("service_memory", runner["serviceMemory"]),
+    ):
+        if value is not None:
+            template.append(f"    {key} = {toml_string(value)}")
     if not runner["allowedServices"]:
         # GitLab Runner reads an empty allowlist as "allow all".
         template.append("    services_limit = 0")

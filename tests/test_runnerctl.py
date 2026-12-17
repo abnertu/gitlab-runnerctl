@@ -194,6 +194,26 @@ class RunnerControlTests(unittest.TestCase):
                 with self.subTest(name=name, rendered=rendered[:12]):
                     self.assertEqual(docker.get("services_limit"), limit)
 
+    def test_service_resources_render_in_the_docker_section(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shutil.copy(FIXTURES / "common.toml", root)
+            text = (
+                (FIXTURES / "frontend.toml")
+                .read_text()
+                .replace("[runner]", '[runner]\nservice_cpus = "1"\nservice_memory = "512m"')
+            )
+            (root / "frontend.toml").write_text(text)
+            instance = load_instances([root / "frontend.toml"])["frontend"]
+        for rendered in (
+            self.runnerctl.render_registration_template(instance),
+            self.runnerctl.render_config(instance, {"token": "test-only-value"}),
+        ):
+            docker = tomllib.loads(rendered)["runners"][0]["docker"]
+            with self.subTest(rendered=rendered[:12]):
+                self.assertEqual(docker.get("service_cpus"), "1")
+                self.assertEqual(docker.get("service_memory"), "512m")
+
     def test_registration_metadata_rejects_multiple_runners(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             config = Path(directory) / "config.toml"

@@ -178,6 +178,22 @@ class ConfigTests(unittest.TestCase):
                     with self.assertRaises(RunnerError):
                         validate_instances({"frontend": instance})
 
+    def test_invalid_service_resources_are_rejected_by_key(self) -> None:
+        frontend = (self.root / "frontend.toml").read_text()
+        for key, value in (
+            ("service_cpus", "0"),
+            ("service_cpus", "-1"),
+            ("service_cpus", "abc"),
+            ("service_memory", "0g"),
+            ("service_memory", "abc"),
+            ("service_memory", "4x"),
+        ):
+            with self.subTest(key=key, value=value):
+                text = frontend.replace("[runner]", f'[runner]\n{key} = "{value}"')
+                path = self.write("frontend.toml", text)
+                with self.assertRaisesRegex(RunnerError, rf"\b{key} must "):
+                    validate_instances(load_instances([path]))
+
 
 if __name__ == "__main__":
     unittest.main()
