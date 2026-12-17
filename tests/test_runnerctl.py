@@ -266,6 +266,7 @@ class RunnerControlTests(unittest.TestCase):
         instance = self.instances["frontend"]
         with (
             mock.patch.object(self.runnerctl, "require_root"),
+            mock.patch.object(self.runnerctl, "inspect_policy", return_value=[]),
             mock.patch.object(
                 self.runnerctl,
                 "check_prerequisites",
