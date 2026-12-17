@@ -43,6 +43,30 @@ let
     name: instance: toml.generate "${name}.toml" (merged instance)
   ) cfg.instances;
 
+  # A cross build cannot run the host package, so it validates with the build platform's runnerctl.
+  validator =
+    if lib.systems.equals pkgs.stdenv.buildPlatform pkgs.stdenv.hostPlatform then
+      cfg.package
+    else
+      self.packages.${pkgs.stdenv.buildPlatform.system}.runnerctl;
+
+  # The only source of the /etc files: an invalid instance set fails the build.
+  # runnerctl names an instance after its file, so each file is copied to <name>.toml.
+  validated = pkgs.runCommand "gitlab-runnerctl-instances" { } ''
+    mkdir "$out"
+    ${lib.concatStrings (
+      lib.mapAttrsToList (name: file: ''
+        cp ${file} "$out"/${lib.escapeShellArg "${name}.toml"}
+      '') instanceFiles
+    )}
+    cd "$out"
+    ${lib.getExe' validator "runnerctl"} --platform nixos ${
+      lib.concatMapStringsSep " " (name: "-c ${lib.escapeShellArg "${name}.toml"}") (
+        lib.attrNames cfg.instances
+      )
+    } validate
+  '';
+
   configArguments = lib.concatMapStringsSep " " (name: "-c /etc/gitlab-runnerctl/${name}.toml") (
     lib.attrNames cfg.instances
   );
@@ -112,10 +136,29 @@ in
   };
 
   config = mkIf cfg.enable {
-    assertions = lib.mapAttrsToList (name: instance: {
-      assertion = !(merged instance ? uid || merged instance ? subordinate_id_start);
-      message = "services.gitlab-runnerctl.instances.${name}: NixOS allocates uid and subordinate_id_start; remove them.";
-    }) cfg.instances;
+    assertions = lib.concatLists (
+      lib.mapAttrsToList (
+        name: instance:
+        let
+          settings = merged instance;
+          option = "services.gitlab-runnerctl.instances.${name}";
+        in
+        [
+          {
+            assertion = !(settings ? uid || settings ? subordinate_id_start);
+            message = "${option}: NixOS allocates uid and subordinate_id_start; remove them.";
+          }
+          {
+            assertion = !(settings ? gitlab.ca_certificate);
+            message = "${option}: gitlab.ca_certificate is not supported on NixOS; trust the CA in the NixOS configuration.";
+          }
+          {
+            assertion = !(settings ? extends);
+            message = "${option}: extends is not supported; declare shared keys in services.gitlab-runnerctl.settings.";
+          }
+        ]
+      ) cfg.instances
+    );
 
     virtualisation.podman.enable = true;
 
@@ -138,8 +181,8 @@ in
         "${config.virtualisation.podman.package}/libexec/podman/aardvark-dns";
     }
     // mapAttrs' (
-      name: file: nameValuePair "gitlab-runnerctl/${name}.toml" { source = file; }
-    ) instanceFiles;
+      name: _: nameValuePair "gitlab-runnerctl/${name}.toml" { source = "${validated}/${name}.toml"; }
+    ) cfg.instances;
 
     environment.systemPackages = [ runnerctl ];
 
@@ -152,7 +195,7 @@ in
         "network-online.target"
         "linger-users.service"
       ];
-      restartTriggers = [ cfg.package ] ++ lib.attrValues instanceFiles;
+      restartTriggers = [ cfg.package ] ++ lib.optional (cfg.instances != { }) validated;
 
       serviceConfig = {
         Type = "oneshot";

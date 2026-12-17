@@ -15,7 +15,7 @@ Add the flake input and import the module:
 
 ```nix
 # flake.nix
-inputs.gitlab-runnerctl.url = "github:abnertu/gitlab-runnerctl/v0.6.0";
+inputs.gitlab-runnerctl.url = "github:abnertu/gitlab-runnerctl/v0.7.0";
 ```
 
 ```nix
@@ -55,9 +55,11 @@ inputs.gitlab-runnerctl.url = "github:abnertu/gitlab-runnerctl/v0.6.0";
 
 An instance key replaces the template key, and a template key replaces the shared key. Tables merge key by key.
 [Configuration](configuration.md) describes each key. Do not set `uid` or `subordinate_id_start`. An assertion rejects them.
+Do not set `extends`. Put the shared keys in `settings`. An assertion rejects `extends`.
 
 The module writes each instance to `/etc/gitlab-runnerctl/<name>.toml`.
 Its `runnerctl` command passes all of these files, unless you give `-c` or `--config`.
+The build runs `runnerctl validate` on all instance files. An invalid instance stops the build before a new generation exists.
 
 ## Switch
 
@@ -84,7 +86,7 @@ sudo runnerctl verify frontend
 
 The `nixos` platform refuses these operations before any change:
 
-- `gitlab.ca_certificate`. Trust the CA in the NixOS configuration.
+- `gitlab.ca_certificate`. Trust the CA in the NixOS configuration. An assertion rejects it at build time.
 - `purge` and `remove`. Drop the instance from the NixOS configuration.
 
 When you drop an instance, NixOS removes its account. runnerctl does not remove its home or its GitLab registration.
