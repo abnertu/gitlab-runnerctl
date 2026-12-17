@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0 (2026-12-17)
+
+### Features
+
+- **removal**: Allow remove on nixos
+
 ## 0.7.0 (2026-12-17)
 
 ### Features
