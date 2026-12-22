@@ -8,6 +8,8 @@ Pass every instance file on each call, so that runnerctl checks names and IDs ac
 The platform selects the host executable paths. When you omit it, runnerctl reads it from `/etc/os-release`.
 Each command except `validate` needs root.
 The commands that change the host take the lock `/run/lock/runnerctl.lock`, so only one of them runs at a time.
+runnerctl runs each command as the Runner account through `setpriv`, without a PAM session.
+The PAM session modules of the host, such as `pam_limits` and `pam_umask`, do not apply to these commands.
 
 ## Plan
 
@@ -103,6 +105,9 @@ It prints `<instance>: pruned <count> volumes` or `<instance>: unchanged`.
 - It removes each volume of an idle pair.
 - A job changes a pair when it writes into it or extracts its cache. Each change sets the status-change time of the files.
 - It removes each volume without `--force`. Podman keeps a volume that a container uses, so one volume of a pair can stay.
+
+A short idle time also removes the pairs of active projects that no job changed in that time.
+Use a short idle time only on a store whose caches can go.
 
 The next job of a pruned project clones its repository again and runs without its cache one time.
 A job with `GIT_STRATEGY: none` and no `cache:` can leave its pair unchanged. That pair goes after 14 days.
