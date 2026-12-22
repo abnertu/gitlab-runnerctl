@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.0 (2026-12-22)
+
+### Features
+
+- **pruning**: Add prune-volumes and run it in the renamed weekly prune (breaking)
+
 ## 0.9.0 (2026-12-22)
 
 ### Features
