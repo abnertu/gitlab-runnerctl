@@ -28,14 +28,21 @@ let
 
   account = name: "gitlab-runner-${name}";
 
+  template =
+    instance:
+    lib.optionalAttrs (instance.template != null) (
+      builtins.fromTOML (builtins.readFile templates.${instance.template})
+    );
+
+  # The keys of the template and the instance, without the shared settings.
+  own = instance: lib.recursiveUpdate (template instance) instance.settings;
+
   # Shared settings, then the template, then the instance: the most specific value wins.
   merged =
     instance:
     lib.foldl' lib.recursiveUpdate { } [
       cfg.settings
-      (lib.optionalAttrs (instance.template != null) (
-        builtins.fromTOML (builtins.readFile templates.${instance.template})
-      ))
+      (template instance)
       instance.settings
     ];
 
@@ -152,29 +159,53 @@ in
   };
 
   config = mkIf cfg.enable {
-    assertions = lib.concatLists (
-      lib.mapAttrsToList (
-        name: instance:
-        let
-          settings = merged instance;
-          option = "services.gitlab-runnerctl.instances.${name}";
-        in
-        [
-          {
-            assertion = !(settings ? uid || settings ? subordinate_id_start);
-            message = "${option}: NixOS allocates uid and subordinate_id_start; remove them.";
-          }
-          {
-            assertion = !(settings ? gitlab.ca_certificate);
-            message = "${option}: gitlab.ca_certificate is not supported on NixOS; trust the CA in the NixOS configuration.";
-          }
-          {
-            assertion = !(settings ? extends);
-            message = "${option}: extends is not supported; declare shared keys in services.gitlab-runnerctl.settings.";
-          }
-        ]
-      ) cfg.instances
-    );
+    # The shared settings are checked once, even without instances; each instance checks its own keys.
+    assertions =
+      let
+        shared = "services.gitlab-runnerctl.settings";
+        inherit (cfg) settings;
+      in
+      [
+        {
+          assertion = !(settings ? uid);
+          message = "${shared}: uid is allocated by NixOS; remove it.";
+        }
+        {
+          assertion = !(settings ? subordinate_id_start);
+          message = "${shared}: subordinate_id_start is allocated by NixOS; remove it.";
+        }
+        {
+          assertion = !(settings ? gitlab.ca_certificate);
+          message = "${shared}: gitlab.ca_certificate is not supported on NixOS; trust the CA in the NixOS configuration.";
+        }
+        {
+          assertion = !(settings ? extends);
+          message = "${shared}: extends is not supported; put the shared keys here directly.";
+        }
+      ]
+      ++ lib.concatLists (
+        lib.mapAttrsToList (
+          name: instance:
+          let
+            settings = own instance;
+            option = "services.gitlab-runnerctl.instances.${name}";
+          in
+          [
+            {
+              assertion = !(settings ? uid || settings ? subordinate_id_start);
+              message = "${option}: NixOS allocates uid and subordinate_id_start; remove them.";
+            }
+            {
+              assertion = !(settings ? gitlab.ca_certificate);
+              message = "${option}: gitlab.ca_certificate is not supported on NixOS; trust the CA in the NixOS configuration.";
+            }
+            {
+              assertion = !(settings ? extends);
+              message = "${option}: extends is not supported; declare shared keys in services.gitlab-runnerctl.settings.";
+            }
+          ]
+        ) cfg.instances
+      );
 
     virtualisation.podman.enable = true;
 

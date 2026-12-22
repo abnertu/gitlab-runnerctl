@@ -69,32 +69,45 @@
           # Evaluate a sample system with the module, then validate its instance files.
           nixos-module =
             let
-              sample = nixpkgs.lib.nixosSystem {
-                inherit system;
-                modules = [
-                  self.nixosModules.default
-                  {
-                    boot.isContainer = true;
-                    system.stateVersion = "26.05";
-                    services.gitlab-runnerctl = {
-                      enable = true;
-                      settings = {
-                        provider = "gitlab";
-                        gitlab = {
-                          url = "https://gitlab.example";
-                          health_url = "https://gitlab.example/users/sign_in";
+              system' =
+                service:
+                nixpkgs.lib.nixosSystem {
+                  inherit system;
+                  modules = [
+                    self.nixosModules.default
+                    {
+                      boot.isContainer = true;
+                      system.stateVersion = "26.05";
+                      services.gitlab-runnerctl = nixpkgs.lib.recursiveUpdate {
+                        enable = true;
+                        settings = {
+                          provider = "gitlab";
+                          gitlab = {
+                            url = "https://gitlab.example";
+                            health_url = "https://gitlab.example/users/sign_in";
+                          };
                         };
-                      };
-                      instances.frontend = {
-                        template = "frontend";
-                        settings.runner.memory = "8g";
-                      };
-                      instances.dotnet.template = "dotnet";
-                      instances.i3s.template = "fullstack";
-                    };
-                  }
-                ];
+                      } service;
+                    }
+                  ];
+                };
+              sample = system' {
+                instances.frontend = {
+                  template = "frontend";
+                  settings.runner.memory = "8g";
+                };
+                instances.dotnet.template = "dotnet";
+                instances.i3s.template = "fullstack";
               };
+              # The messages of the failed module assertions; reading them builds nothing.
+              failed =
+                evaluated:
+                map (assertion: assertion.message) (
+                  builtins.filter (
+                    assertion:
+                    !assertion.assertion && nixpkgs.lib.hasPrefix "services.gitlab-runnerctl." assertion.message
+                  ) evaluated.config.assertions
+                );
               inherit (sample) config;
               file = name: config.environment.etc."gitlab-runnerctl/${name}.toml".source;
               account = name: {
@@ -116,6 +129,30 @@
                   ) null config.environment.systemPackages)
                   python
                 ];
+                # Invalid shared settings fail without instances, and once beside an instance.
+                failures = builtins.toJSON {
+                  valid = failed sample;
+                  shared = failed (system' {
+                    settings = {
+                      extends = "common.toml";
+                      gitlab.ca_certificate = "ca.crt";
+                      uid = 1001;
+                      subordinate_id_start = 165536;
+                    };
+                  });
+                  mixed = failed (system' {
+                    settings = {
+                      extends = "common.toml";
+                      gitlab.ca_certificate = "ca.crt";
+                      uid = 1001;
+                      subordinate_id_start = 165536;
+                    };
+                    instances.frontend = {
+                      template = "frontend";
+                      settings.extends = "common.toml";
+                    };
+                  });
+                };
                 # Evaluating the system derivation runs the NixOS assertions; nothing is built.
                 toplevel = builtins.unsafeDiscardStringContext config.system.build.toplevel.drvPath;
                 accounts = builtins.toJSON {
@@ -149,6 +186,21 @@
                 i3s = tomllib.load(open("i3s.toml", "rb"))
                 fullstack = tomllib.load(open(os.environ["fullstack"], "rb"))
                 assert i3s["runner"] == fullstack["runner"]
+                failures = json.loads(os.environ["failures"])
+                assert failures["valid"] == [], failures["valid"]
+                shared = "services.gitlab-runnerctl.settings: "
+                assert len(failures["shared"]) == 4, failures["shared"]
+                assert all(m.startswith(shared) for m in failures["shared"]), failures["shared"]
+                for key in ("extends", "ca_certificate", "uid", "subordinate_id_start"):
+                    assert sum(key in m.split(":")[1] for m in failures["shared"]) == 1, (key, failures["shared"])
+                # Each bad shared key fires once; the bad instance key fires once, for its instance.
+                mixed = failures["mixed"]
+                assert len(mixed) == 5, mixed
+                assert sorted(m for m in mixed if m.startswith(shared)) == sorted(failures["shared"]), mixed
+                instance = [m for m in mixed if not m.startswith(shared)]
+                assert len(instance) == 1, mixed
+                assert instance[0].startswith("services.gitlab-runnerctl.instances.frontend: "), mixed
+                assert "extends" in instance[0], mixed
                 for name, account in json.loads(os.environ["accounts"]).items():
                     user = f"gitlab-runner-{name}"
                     assert account == {
