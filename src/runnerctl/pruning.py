@@ -82,7 +82,10 @@ def prune_images(instance: dict[str, Any], platform: dict[str, str]) -> str:
     if _job_runs(instance, podman):
         return SKIPPED
 
-    images = podman("images", "--all", "--format", "json")
+    # Podman lists an image with several names once for each name; keep one entry.
+    images = list(
+        {image["Id"]: image for image in podman("images", "--all", "--format", "json")}.values()
+    )
     declared = _declared(instance)
     kept = {_image_id(entry, platform, reference) for reference in declared} - {None}
     helper = _helper_pattern(instance["runner"]["managerImage"])

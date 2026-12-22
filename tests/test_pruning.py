@@ -114,7 +114,8 @@ class PodmanStore:
 
     def image_command(self, argv, command: list[str]):
         if command == ["images", "--all", "--format", "json"]:
-            listing = [self.listed(i) for i in self.images]
+            # Podman lists an image with several names once for each name.
+            listing = [self.listed(i) for i in self.images for _ in self.images[i]["names"] or [i]]
             for change in self.after_listing:
                 change()
             self.after_listing = []
