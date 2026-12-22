@@ -401,6 +401,22 @@ def runner_config(entry: pwd.struct_passwd) -> Path:
     return Path(entry.pw_dir) / "gitlab-runner/config/config.toml"
 
 
+def as_account(entry: pwd.struct_passwd, platform: dict[str, str]) -> list[str]:
+    """The argv prefix that runs a command as the Runner account, without a PAM session.
+
+    `setpriv` keeps the environment and execs the command, so a timeout signals
+    the command itself. It must not set no_new_privs: rootless Podman needs the
+    setuid `newuidmap` and `newgidmap`.
+    """
+    return [
+        platform["setpriv"],
+        f"--reuid={entry.pw_name}",
+        f"--regid={entry.pw_gid}",
+        "--init-groups",
+        "--",
+    ]
+
+
 def run_as(
     entry: pwd.struct_passwd,
     argv: list[str],
@@ -419,10 +435,7 @@ def run_as(
     session = [f"{name}={value}" for name, value in session_environment(entry).items()]
     return run(
         [
-            platform["runuser"],
-            "--user",
-            entry.pw_name,
-            "--",
+            *as_account(entry, platform),
             platform["env"],
             "--ignore-environment",
             f"PATH={platform['path']}",
@@ -839,7 +852,7 @@ def health_command(instance: dict[str, Any], platform: dict[str, str]) -> list[s
 def check_prerequisites(instance: dict[str, Any], platform: dict[str, str]) -> None:
     """Raise `RunnerError` unless the host has every executable and interface."""
     required_interface_is_up(instance["network"].get("requiredInterface"), platform["ip"])
-    tools = ["curl", "env", "podman", "ip", "aardvarkDns", "passwd", "runuser", "systemctl"]
+    tools = ["curl", "env", "podman", "ip", "aardvarkDns", "passwd", "setpriv", "systemctl"]
     if platform["accounts"] != "host":
         tools += ["useradd", "usermod", "loginctl"]
     executables = [platform[key] for key in tools]
@@ -1133,11 +1146,7 @@ def registration_command(
 ) -> list[str]:
     """Register inside the manager container; the token stays in the environment."""
     return [
-        platform["runuser"],
-        "--preserve-environment",
-        "--user",
-        entry.pw_name,
-        "--",
+        *as_account(entry, platform),
         platform["podman"],
         "exec",
         "--env",
@@ -1444,10 +1453,7 @@ def _status_impl(
     environment = {"PATH": platform["path"], **session_environment(entry, paths.runtime)}
     result = run(
         [
-            platform["runuser"],
-            "--user",
-            entry.pw_name,
-            "--",
+            *as_account(entry, platform),
             platform["systemctl"],
             "--user",
             "is-active",

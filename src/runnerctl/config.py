@@ -71,7 +71,7 @@ _EXECUTABLES = (
     "groupdel",
     "rm",
     "find",
-    "runuser",
+    "setpriv",
     "loginctl",
     "systemctl",
 )

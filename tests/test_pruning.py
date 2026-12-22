@@ -97,7 +97,7 @@ class PodmanStore:
 
     def run(self, argv, **kwargs):
         platform = PLATFORMS["arch"]
-        assert argv[0] == platform["runuser"], argv
+        assert argv[0] == platform["setpriv"], argv
         assert kwargs.get("cwd") == "/"
         command = argv[argv.index(platform["podman"]) + 1 :]
         self.commands.append(command)
