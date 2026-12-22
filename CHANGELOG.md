@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0 (2026-12-22)
+
+### Features
+
+- **pruning**: Add prune-images and a weekly NixOS timer
+
 ## 0.8.0 (2026-12-17)
 
 ### Features
