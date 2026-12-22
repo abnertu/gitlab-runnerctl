@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.1 (2026-12-22)
+
+### Fixes
+
+- **operations**: Run Runner commands without a PAM session
+- **pruning**: Remove each image one time
+- **nix**: Check the shared settings without instances
+
+### Documentation
+
+- Describe setpriv and warn about a short idle time
+
 ## 0.10.0 (2026-12-22)
 
 ### Features
