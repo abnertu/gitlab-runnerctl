@@ -14,6 +14,7 @@ In the recording, a local HTTPS endpoint stands in for GitLab, and no registrati
 - `plan` lists each change that `reconcile` will make.
 - `reconcile` converges the account, the sub-IDs, the trust, the configuration, the manager image and the service.
 - Each instance runs one job at a time, as its own account, in its own rootless Podman.
+- `prune-images` removes the job images that an instance does not declare.
 - `remove` previews the complete removal of an instance, and removes it with `--yes`.
 
 ## Install
@@ -98,6 +99,7 @@ sudo runnerctl -c frontend.toml -c dotnet.toml verify frontend
 | `remove <instance> [--yes] [--keep-gitlab]` | yes | Preview the complete removal of an instance. Remove it with `--yes`. |
 | `register <instance>` | yes | Register with GitLab, with the token in `GITLAB_RUNNER_TOKEN`. |
 | `verify <instance>` | yes | Verify the service, manager image, socket and a disposable job network. |
+| `prune-images <instance>` | yes | Remove the images that the instance does not declare. |
 | `status <instance>` | yes | Show the account, sub-IDs, socket, service, container and registration. |
 
 ## Documentation
@@ -105,7 +107,7 @@ sudo runnerctl -c frontend.toml -c dotnet.toml verify frontend
 | Guide | Content |
 | --- | --- |
 | [Configuration](docs/configuration.md) | Instance files, base files, each key and the validation rules. |
-| [Operation](docs/operation.md) | Plan, reconcile, register, verify and inspect an instance. |
+| [Operation](docs/operation.md) | Plan, reconcile, register, verify, inspect an instance and prune its images. |
 | [Removal](docs/removal.md) | Purge an instance, remove it completely, and recover from an interrupted removal. |
 | [Diagnostics](docs/diagnostics.md) | Verbose output, colors, JSON plans and redaction. |
 | [NixOS](docs/nixos.md) | The NixOS module, templates, switch behavior and limits. |

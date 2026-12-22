@@ -64,6 +64,7 @@ def parse_args() -> argparse.Namespace:
         "remove",
         "register",
         "verify",
+        "prune-images",
         "status",
     ):
         command_parser = subparsers.add_parser(command)
@@ -136,6 +137,8 @@ def _mutate(args: argparse.Namespace, instance: dict[str, Any], platform: dict[s
     elif args.command == "verify":
         operations.verify(instance, platform)
         print(f"{args.instance}: verified")
+    elif args.command == "prune-images":
+        print(f"{args.instance}: {operations.prune_images(instance, platform)}")
     return 0
 
 

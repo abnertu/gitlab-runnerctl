@@ -1546,3 +1546,10 @@ def remove(
         pause=sleep or removal.sleep,
         signaller=signaller or removal.signal_process,
     )
+
+
+def prune_images(instance: dict[str, Any], platform: dict[str, str]) -> str:
+    """Remove the images of the instance's store that it does not declare; return the result."""
+    from . import pruning
+
+    return pruning.prune_images(instance, platform)

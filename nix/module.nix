@@ -88,6 +88,20 @@ let
     '';
   };
 
+  systemctl = lib.getExe' config.systemd.package "systemctl";
+  pruneUnit = "gitlab-runnerctl-prune-images.service";
+
+  # Run one command for each instance in turn: the runnerctl lock does not wait.
+  # A failed instance does not stop the next one; the unit fails at the end.
+  eachInstance = command: ''
+    failed=0
+    for name in ${lib.escapeShellArgs (lib.attrNames cfg.instances)}; do
+      ${lib.getExe runnerctl} ${command} "$name" || failed=1
+    done
+
+    exit "$failed"
+  '';
+
   instanceModule = {
     options = {
       template = mkOption {
@@ -202,15 +216,34 @@ in
         RemainAfterExit = true;
       };
 
-      # A failed instance does not stop the next one; the unit fails at the end.
+      # A running prune holds the lock, so wait for it. The wait is not an
+      # ordering dependency: the prune unit is ordered after this one.
       script = ''
-        failed=0
-        for name in ${lib.escapeShellArgs (lib.attrNames cfg.instances)}; do
-          ${lib.getExe runnerctl} reconcile "$name" || failed=1
+        while [ "$(${systemctl} show --property=ActiveState --value ${pruneUnit})" = activating ]; do
+          sleep 1
         done
 
-        exit "$failed"
+        ${eachInstance "reconcile"}
       '';
+    };
+
+    # Each store keeps every image that a job pulled; prune the undeclared ones weekly.
+    systemd.services.gitlab-runnerctl-prune-images = {
+      description = "Prune the undeclared images of the GitLab Runner instances";
+      # A prune that the timer catches up at boot waits for the reconcile.
+      after = [ "gitlab-runnerctl.service" ];
+      serviceConfig.Type = "oneshot";
+      script = eachInstance "prune-images";
+    };
+
+    systemd.timers.gitlab-runnerctl-prune-images = {
+      description = "Prune the undeclared images of the GitLab Runner instances weekly";
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = "weekly";
+        Persistent = true;
+        RandomizedDelaySec = "1h";
+      };
     };
   };
 }

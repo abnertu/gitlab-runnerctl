@@ -14,7 +14,7 @@ gitlab-runnerctl converges dedicated rootless Podman GitLab Runner instances on 
 - On the `nixos` platform, the NixOS configuration owns the account, its sub-ID ranges and linger. runnerctl only checks them.
 - Write the pending marker before the first trust, configuration, unit, image or service change of a `reconcile`. Account, sub-ID and user-manager preparation come before it, and they are idempotent.
 - Clear the marker only after the service runs as declared.
-- `reconcile`, `purge`, `remove`, `register` and `verify` change live host state. Get the user's go-ahead before you run them on a real host.
+- `reconcile`, `purge`, `remove`, `register`, `verify` and `prune-images` change live host state. Get the user's go-ahead before you run them on a real host.
 
 ## Git
 

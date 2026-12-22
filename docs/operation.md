@@ -69,6 +69,26 @@ Run `status <instance>` to show one line of state:
 frontend: account=present, subids=ok, socket=present, service=active, container=matches-declaration, registration=absent
 ```
 
+## Prune images
+
+The pull policy `if-not-present` keeps each image that a job pulls. Old manager and helper images also stay after an upgrade.
+Run `prune-images <instance>` to remove the images that the instance does not declare.
+It keeps these images in the store of the instance:
+
+- the manager image;
+- the validation image;
+- the default job image;
+- each helper image of the manager version, such as `gitlab-runner-helper:x86_64-v18.10.1`.
+
+It removes each other image without `--force`. Podman keeps an image that a container uses, or that has child images.
+It prints `<instance>: pruned <count> images` or `<instance>: unchanged`.
+
+While a job container runs, `prune-images` removes no image. It prints `<instance>: skipped, a job container runs` and exits with status 0.
+A job that starts during a prune can lose its image before Podman creates its container. That job fails one time. Retry it.
+
+On Arch, schedule `prune-images` for each instance yourself, for example with a systemd timer.
+On NixOS, a weekly timer runs it. See [NixOS](nixos.md#prune-images).
+
 ## Stop or remove an instance
 
 See [Removal](removal.md) for `purge` and `remove`.
