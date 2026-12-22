@@ -15,7 +15,7 @@ Add the flake input and import the module:
 
 ```nix
 # flake.nix
-inputs.gitlab-runnerctl.url = "github:abnertu/gitlab-runnerctl/v0.9.0";
+inputs.gitlab-runnerctl.url = "github:abnertu/gitlab-runnerctl/v0.10.0";
 ```
 
 ```nix
@@ -72,19 +72,23 @@ The build runs `runnerctl validate` on all instance files. An invalid instance s
 
 Read the result with `journalctl -u gitlab-runnerctl`.
 
-## Prune images
+## Prune images and cache volumes
 
-The timer `gitlab-runnerctl-prune-images.timer` starts `gitlab-runnerctl-prune-images.service` once a week.
-The service runs `runnerctl prune-images` for each instance in turn. [Operation](operation.md#prune-images) describes what it keeps.
+The timer `gitlab-runnerctl-prune.timer` starts `gitlab-runnerctl-prune.service` once a week.
+For each instance in turn, the service runs `runnerctl prune-images` and then `runnerctl prune-volumes`.
+[Prune images](operation.md#prune-images) and [Prune cache volumes](operation.md#prune-cache-volumes) describe what each command removes.
 
 - The timer adds a random delay of up to 1 hour.
 - After a missed run, the timer starts the service at the next boot.
 - The service starts after `gitlab-runnerctl.service`.
 - `gitlab-runnerctl.service` waits while a prune runs, so a switch does not fail on the lock.
-- A failed instance does not stop the next instance. The service fails after the last instance.
+- A failed command does not stop the next command. The service fails after the last instance.
 
-Read the result with `journalctl -u gitlab-runnerctl-prune-images`.
+Read the result with `journalctl -u gitlab-runnerctl-prune`.
 A manual runnerctl operation during the weekly run makes the service fail on the lock. The next run prunes.
+
+Before v0.10.0, the units were `gitlab-runnerctl-prune-images.service` and `gitlab-runnerctl-prune-images.timer`.
+Rename each reference to them in your NixOS configuration.
 
 ## Register
 

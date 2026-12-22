@@ -33,6 +33,19 @@ class VersionAction(argparse.Action):
         parser.exit()
 
 
+IDLE_MINUTES_MAX = 100 * 365 * 24 * 60
+"""Keep the cutoff of `prune-volumes` a date that `find` accepts."""
+
+
+def _idle_minutes(text: str) -> int:
+    """A positive number of minutes of at most 100 years, for argparse."""
+    if not text.isdecimal() or not 1 <= int(text) <= IDLE_MINUTES_MAX:
+        raise argparse.ArgumentTypeError(
+            f"not a number of minutes from 1 to {IDLE_MINUTES_MAX}: {text}"
+        )
+    return int(text)
+
+
 def parse_args() -> argparse.Namespace:
     """Parse the command line; argparse exits on invalid arguments."""
     parser = argparse.ArgumentParser(prog="runnerctl", description=DESCRIPTION)
@@ -65,12 +78,21 @@ def parse_args() -> argparse.Namespace:
         "register",
         "verify",
         "prune-images",
+        "prune-volumes",
         "status",
     ):
         command_parser = subparsers.add_parser(command)
         command_parser.add_argument("instance")
         if command == "plan":
             command_parser.add_argument("--json", action="store_true")
+        if command == "prune-volumes":
+            command_parser.add_argument(
+                "--idle-minutes",
+                type=_idle_minutes,
+                default=None,
+                metavar="N",
+                help="remove a cache volume pair that no job changed for N minutes; default 20160",
+            )
         if command == "remove":
             command_parser.add_argument(
                 "--yes", action="store_true", help="remove the instance; without it, only preview"
@@ -139,6 +161,9 @@ def _mutate(args: argparse.Namespace, instance: dict[str, Any], platform: dict[s
         print(f"{args.instance}: verified")
     elif args.command == "prune-images":
         print(f"{args.instance}: {operations.prune_images(instance, platform)}")
+    elif args.command == "prune-volumes":
+        result = operations.prune_volumes(instance, platform, idle_minutes=args.idle_minutes)
+        print(f"{args.instance}: {result}")
     return 0
 
 

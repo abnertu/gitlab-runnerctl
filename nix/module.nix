@@ -89,14 +89,16 @@ let
   };
 
   systemctl = lib.getExe' config.systemd.package "systemctl";
-  pruneUnit = "gitlab-runnerctl-prune-images.service";
+  pruneUnit = "gitlab-runnerctl-prune.service";
 
-  # Run one command for each instance in turn: the runnerctl lock does not wait.
-  # A failed instance does not stop the next one; the unit fails at the end.
-  eachInstance = command: ''
+  # Run the commands for each instance in turn: the runnerctl lock does not wait.
+  # A failed command does not stop the next one; the unit fails at the end.
+  eachInstance = commands: ''
     failed=0
     for name in ${lib.escapeShellArgs (lib.attrNames cfg.instances)}; do
-      ${lib.getExe runnerctl} ${command} "$name" || failed=1
+      ${lib.concatMapStringsSep "\n  " (
+        command: "${lib.getExe runnerctl} ${command} \"$name\" || failed=1"
+      ) commands}
     done
 
     exit "$failed"
@@ -223,21 +225,25 @@ in
           sleep 1
         done
 
-        ${eachInstance "reconcile"}
+        ${eachInstance [ "reconcile" ]}
       '';
     };
 
-    # Each store keeps every image that a job pulled; prune the undeclared ones weekly.
-    systemd.services.gitlab-runnerctl-prune-images = {
-      description = "Prune the undeclared images of the GitLab Runner instances";
+    # Each store keeps every image that a job pulled and every cache volume of a project.
+    # Prune the undeclared images and the idle cache volumes weekly.
+    systemd.services.gitlab-runnerctl-prune = {
+      description = "Prune the images and cache volumes of the GitLab Runner instances";
       # A prune that the timer catches up at boot waits for the reconcile.
       after = [ "gitlab-runnerctl.service" ];
       serviceConfig.Type = "oneshot";
-      script = eachInstance "prune-images";
+      script = eachInstance [
+        "prune-images"
+        "prune-volumes"
+      ];
     };
 
-    systemd.timers.gitlab-runnerctl-prune-images = {
-      description = "Prune the undeclared images of the GitLab Runner instances weekly";
+    systemd.timers.gitlab-runnerctl-prune = {
+      description = "Prune the images and cache volumes of the GitLab Runner instances weekly";
       wantedBy = [ "timers.target" ];
       timerConfig = {
         OnCalendar = "weekly";

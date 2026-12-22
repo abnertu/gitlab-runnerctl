@@ -70,6 +70,7 @@ _EXECUTABLES = (
     "userdel",
     "groupdel",
     "rm",
+    "find",
     "runuser",
     "loginctl",
     "systemctl",

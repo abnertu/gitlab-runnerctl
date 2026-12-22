@@ -87,7 +87,30 @@ While a job container runs, `prune-images` removes no image. It prints `<instanc
 A job that starts during a prune can lose its image before Podman creates its container. That job fails one time. Retry it.
 
 On Arch, schedule `prune-images` for each instance yourself, for example with a systemd timer.
-On NixOS, a weekly timer runs it. See [NixOS](nixos.md#prune-images).
+On NixOS, a weekly timer runs it. See [NixOS](nixos.md#prune-images-and-cache-volumes).
+
+## Prune cache volumes
+
+GitLab Runner keeps two cache volumes for each project, runner and protected state.
+One volume holds the clone in `/builds`. The other volume holds the `cache:` archives in `/cache`.
+GitLab Runner never removes them.
+
+Run `prune-volumes <instance>` to remove each pair of cache volumes that no job changed for 14 days.
+Give `--idle-minutes N` to use another idle time.
+It prints `<instance>: pruned <count> volumes` or `<instance>: unchanged`.
+
+- It acts only on volumes named `runner-<hash>-cache-<hash>`, with or without the suffix `-protected`.
+- It removes each volume of an idle pair.
+- A job changes a pair when it writes into it or extracts its cache. Each change sets the status-change time of the files.
+- It removes each volume without `--force`. Podman keeps a volume that a container uses, so one volume of a pair can stay.
+
+The next job of a pruned project clones its repository again and runs without its cache one time.
+A job with `GIT_STRATEGY: none` and no `cache:` can leave its pair unchanged. That pair goes after 14 days.
+
+While a job container runs, `prune-volumes` removes no volume. It prints `<instance>: skipped, a job container runs` and exits with status 0.
+
+On Arch, schedule `prune-volumes` after `prune-images` for each instance.
+On NixOS, the weekly timer runs both commands.
 
 ## Stop or remove an instance
 

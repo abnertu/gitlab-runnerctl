@@ -1553,3 +1553,12 @@ def prune_images(instance: dict[str, Any], platform: dict[str, str]) -> str:
     from . import pruning
 
     return pruning.prune_images(instance, platform)
+
+
+def prune_volumes(
+    instance: dict[str, Any], platform: dict[str, str], *, idle_minutes: int | None = None
+) -> str:
+    """Remove the cache volume pairs that no job changed for the idle time; return the result."""
+    from . import pruning
+
+    return pruning.prune_volumes(instance, platform, idle_minutes or pruning.IDLE_MINUTES)

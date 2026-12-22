@@ -121,6 +121,8 @@ test_tools:
 ```
 
 The cache stays on the runner host. It is not shared with other runners.
+`prune-volumes` removes the clone and the cache of a project that no job changed for 14 days.
+On NixOS, a weekly timer runs it. See [Prune cache volumes](operation.md#prune-cache-volumes).
 
 ## Limits
 
