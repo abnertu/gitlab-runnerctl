@@ -63,7 +63,8 @@ sudo --preserve-env=GITLAB_RUNNER_TOKEN runnerctl -c frontend.toml register fron
 ## Verify and inspect
 
 Run `verify <instance>` to verify the service, the manager image, the socket and a disposable job network.
-The job network check retries over IPv4 only after a failed lookup, and it reports that pass.
+The job network check ignores `/etc/hosts` of the host, as a job container does.
+It retries over IPv4 only after a failed lookup, and it reports that pass.
 
 Run `status <instance>` to show one line of state:
 

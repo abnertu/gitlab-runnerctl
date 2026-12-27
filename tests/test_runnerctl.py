@@ -604,6 +604,10 @@ class RunnerControlTests(unittest.TestCase):
                         self.runnerctl.validate_job_network(instance, self.platform, entry)
                 calls = [call.args[1] for call in invoked.call_args_list]
                 self.assertEqual(len(calls), len(curl_results) + 2)
+                # A job ignores the host's /etc/hosts; the CA file has mode 0600.
+                options = calls[1][: calls[1].index(instance["validation"]["image"])]
+                self.assertIn("--no-hosts", options)
+                self.assertEqual(options[options.index("--user") + 1], "0")
                 # Public job checks keep curl's output in failure diagnostics.
                 for call in invoked.call_args_list[1:-1]:
                     self.assertTrue(call.kwargs["public"])

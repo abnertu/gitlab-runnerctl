@@ -1224,6 +1224,7 @@ def validate_job_network(
 ) -> None:
     """Raise `RunnerError` unless a job container can resolve and reach GitLab.
 
+    Like a job container, the check ignores the `/etc/hosts` file of the host.
     The check uses a temporary Podman network, removed afterwards. When the lookup
     fails, it accepts IPv4-only resolution: one retry asks for the A record alone.
     """
@@ -1243,6 +1244,10 @@ def validate_job_network(
             "--pull=missing",
             "--network",
             network_name,
+            "--no-hosts",
+            # Only the Runner account can read the CA file, and it is root here.
+            "--user",
+            "0",
         ]
         dns = instance["network"].get("dns")
         if dns:
