@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.0 (2026-12-27)
+
+### Fixes
+
+- **operations**: Remove the CA copies of an old GitLab host
+- **operations**: Refuse a registry directory with other metadata (breaking)
+
 ## 0.10.2 (2026-12-27)
 
 ### Fixes
