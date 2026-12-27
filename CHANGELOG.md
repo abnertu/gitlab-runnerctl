@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.2 (2026-12-27)
+
+### Fixes
+
+- **operations**: Check the job network as a job container sees it
+
 ## 0.10.1 (2026-12-22)
 
 ### Fixes
