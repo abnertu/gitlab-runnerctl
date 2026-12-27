@@ -12,6 +12,7 @@ import tomllib
 import unittest
 from contextlib import closing, contextmanager
 from pathlib import Path
+from typing import cast
 from unittest import mock
 
 import test_inspection as support
@@ -19,6 +20,12 @@ import test_inspection as support
 from runnerctl import inspection, operations, retirement
 from runnerctl.config import load_instances
 from runnerctl.model import gitlab_hostname
+
+
+def content_bytes(policy: inspection.PublicPolicy) -> bytes:
+    assert policy.content is not None
+
+    return policy.content.encode()
 
 
 class RetirementCliTests(unittest.TestCase):
@@ -336,7 +343,7 @@ class RetirementCliTests(unittest.TestCase):
 
             if not created:
                 self.f.owned(policy.path.parent, mode=0o700 if policy.uid else 0o755)
-                self.f.owned(policy.path, policy.content.encode(), policy.mode)
+                self.f.owned(policy.path, content_bytes(policy), policy.mode)
 
         self.directory = policies["registry_ca"].path.parent
         self.record = operations.registry_record(self.directory)
@@ -399,7 +406,7 @@ class RetirementCliTests(unittest.TestCase):
     def test_purge_without_a_registry_copy_removes_only_the_declared_manager_certificate(self):
         policies = self.add_certificates()
         policy = policies["manager_ca"]
-        declared = policy.content.encode()
+        declared = content_bytes(policy)
         # Beside its registry copy, another content is drift of runnerctl's own file.
         self.f.owned(policy.path, b"operator fixture certificate\n", 0o600)
         _, error = self.f.invoke("purge", expected=1)
@@ -446,7 +453,7 @@ class RetirementCliTests(unittest.TestCase):
 
             return result
 
-        operations.run_as.side_effect = stop_into
+        cast(mock.Mock, operations.run_as).side_effect = stop_into
         self.f.invoke("purge")
         self.assertIn(("--user", "stop", self.unit.name), self.calls)
         self.assertFalse(self.unit.exists())
@@ -824,7 +831,7 @@ class RetirementCliTests(unittest.TestCase):
         self.native_failure = lambda args: args[1:3] == ["stop", self.unit.name]
         self.f.invoke("purge", expected=1)
         self.assertFalse(json.loads(self.pending.read_text())["trust"])
-        self.f.owned(anchor.path, anchor.content.encode(), anchor.mode)
+        self.f.owned(anchor.path, content_bytes(anchor), anchor.mode)
         original_remove = retirement.remove_managed_file
 
         def assert_intent(path):
@@ -996,7 +1003,7 @@ class RetirementCliTests(unittest.TestCase):
         def restore_policy(argv, **kwargs):
             result = trust(argv, **kwargs)
             policy = policies["template"]
-            self.f.owned(policy.path, policy.content.encode(), policy.mode)
+            self.f.owned(policy.path, content_bytes(policy), policy.mode)
 
             return result
 
@@ -1018,7 +1025,7 @@ class RetirementCliTests(unittest.TestCase):
         def restore_anchor(path):
             result = remove(path)
             if path == self.unit:
-                self.f.owned(anchor.path, anchor.content.encode(), anchor.mode)
+                self.f.owned(anchor.path, content_bytes(anchor), anchor.mode)
 
             return result
 

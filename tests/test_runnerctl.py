@@ -1660,7 +1660,7 @@ class RunnerStatusTests(unittest.TestCase):
 
     def test_numeric_owner_aliases_share_account_identity_in_both_files(self) -> None:
         fields = list(self.entry)
-        fields[3] += 7
+        fields[3] = self.entry.pw_gid + 7
         self.entry = operations.pwd.struct_passwd(fields)
         self.account_lookup.return_value = self.entry
         for path in (self.paths.subuid, self.paths.subgid):

@@ -617,7 +617,7 @@ class InspectionCliTests(unittest.TestCase):
 
             def found(path, uid=uid, gid=gid, mode=mode):
                 result = info(path)
-                if path == directory:
+                if result is not None and path == directory:
                     fields = list(result)
                     fields[0] = stat.S_IFDIR | mode
                     fields[4:6] = [uid, gid]

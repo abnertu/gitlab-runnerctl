@@ -19,6 +19,7 @@ from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 from unittest import mock
 
 import test_inspection as support
@@ -1092,7 +1093,8 @@ class RemovalTests(unittest.TestCase):
         host.process(700, (host.uid,) * 4)
         host.fatal[700] = set()
         signals = []
-        signaller = removal.signal_process.side_effect
+        process = cast(mock.Mock, removal.signal_process)
+        signaller = process.side_effect
 
         def last_kill_ends_it(pid, sig, matches):
             signaller(pid, sig, matches)
@@ -1100,7 +1102,7 @@ class RemovalTests(unittest.TestCase):
             if signals.count(signal.SIGKILL) == removal.POLLS // 2:
                 shutil.rmtree(host.proc / str(pid))
 
-        removal.signal_process.side_effect = last_kill_ends_it
+        process.side_effect = last_kill_ends_it
         output, _ = host.invoke("--yes")
         self.assertEqual(output, "frontend: removed\n")
         self.assertEqual(host.sleeps, removal.POLLS - 1)
