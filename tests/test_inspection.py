@@ -462,6 +462,124 @@ class InspectionCliTests(unittest.TestCase):
             changes = self.planned()
         self.assertFalse(any("registry certificate directory" in c["text"] for c in changes))
 
+    def declare_ca(self):
+        """Declare a CA; return its registry directory."""
+        (self.root / "public.crt").write_text("fixture public certificate\n")
+        self.input.write_text(
+            self.input.read_text() + '\n[gitlab]\nca_certificate = "public.crt"\n'
+        )
+
+        return Path(self.platform["containerCertsDirectory"]) / gitlab_hostname(self.instance)
+
+    def old_host(self):
+        """The copies that a reconcile for `old.example` left; return both paths."""
+        copy = f"runnerctl-{self.instance['runner']['serviceName']}.crt"
+        directory = self.recorded_directory(copy)
+        old = directory.rename(directory.with_name("old.example"))
+        self.root_owned |= {old, *old.iterdir()}
+        manager = self.private.parent / "certs/old.example.crt"
+        self.owned(manager.parent)
+        self.owned(manager, (old / copy).read_bytes(), 0o600)
+
+        return manager, old / copy
+
+    def test_plan_lists_the_copies_of_an_old_host(self):
+        self.ready()
+        manager, registry = self.old_host()
+        for has_ca in (False, True):
+            with self.subTest(has_ca=has_ca):
+                if has_ca:
+                    self.declare_ca()
+
+                before = self.snapshot()
+                texts = [change["text"] for change in self.planned() if change["kind"] == "~"]
+                self.assertEqual(self.snapshot(), before)
+                self.assertEqual(
+                    [text for text in texts if "old.example" in text],
+                    [
+                        f"remove managed public policy {manager}",
+                        f"remove managed public policy {registry}",
+                        f"remove registry certificate directory {registry.parent}",
+                    ],
+                )
+
+        other = registry.with_name("runnerctl-other.crt")
+        other.write_text("other fixture certificate\n")
+        changes = self.planned()
+        self.assertIn(
+            {
+                "kind": "-",
+                "text": f"keep registry certificate directory {registry.parent}:"
+                " it holds other entries",
+            },
+            changes,
+        )
+        self.assertFalse(any(c["text"].startswith("remove registry") for c in changes))
+
+    def test_plan_keeps_the_copies_that_reconcile_keeps(self):
+        self.ready()
+        manager, registry = self.old_host()
+        original = registry.read_bytes()
+
+        def replace(path):
+            path.write_bytes(b"\xff operator fixture certificate\n")
+
+        def link(path):
+            path.unlink()
+            path.symlink_to(self.root / "common.toml")
+
+        def hard_link(path):
+            path.with_suffix(".bak").hardlink_to(path)
+
+        def disown(path):
+            self.root_owned ^= {path}
+
+        for path in (manager, registry):
+            for change in (replace, link, hard_link, disown):
+                with self.subTest(path=path, change=change.__name__):
+                    for copy_path in (manager, registry):
+                        copy_path.unlink()
+                        copy_path.write_bytes(original)
+
+                    self.root_owned -= {manager}
+                    self.root_owned |= {registry}
+                    change(path)
+                    texts = {c["text"]: c["kind"] for c in self.planned()}
+                    path.with_suffix(".bak").unlink(missing_ok=True)
+                    kept = [text for text in texts if "old.example" in text]
+                    self.assertEqual(len(kept), 1, kept)
+                    self.assertTrue(kept[0].startswith(f"keep CA copies {manager} and {registry}:"))
+                    self.assertEqual(texts[kept[0]], "-")
+
+    def test_plan_names_a_foreign_staging_directory_that_keeps_the_directory(self):
+        self.ready()
+        manager, registry = self.old_host()
+        staging = operations.registry_staging(registry.parent)
+        staging.mkdir()
+        (staging / "operator.conf").write_text("operator fixture content\n")
+        self.root_owned |= {staging, staging / "operator.conf"}
+        texts = [c["text"] for c in self.planned() if "old.example" in c["text"]]
+        self.assertEqual(
+            texts,
+            [
+                f"remove managed public policy {manager}",
+                f"remove managed public policy {registry}",
+                f"keep registry certificate directory {registry.parent}:"
+                f" staging directory {staging} blocks its removal",
+            ],
+        )
+
+    def test_plan_lists_a_leftover_staging_directory_of_another_host(self):
+        self.ready()
+        directory = self.recorded_directory()
+        staging = operations.registry_staging(directory.with_name("old.example"))
+        directory.rename(staging)
+        self.root_owned |= {staging, *staging.iterdir()}
+        self.assertIn(
+            {"kind": "~", "text": f"remove registry certificate directory {staging}"},
+            self.planned(),
+        )
+
     def test_duplicate_numeric_allocation_blocks_both_preview_commands(self):
         self.ready()
         for path in (self.paths.subuid, self.paths.subgid):

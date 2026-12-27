@@ -56,6 +56,28 @@ def _check_policy(policy: PublicPolicy) -> bool:
     return True
 
 
+def _policy_present(policies: dict[str, PublicPolicy], name: str) -> bool:
+    """Whether the declared policy `name` is present; refuse drift.
+
+    GitLab Runner reads the path of the manager CA by itself, so an operator can use
+    it. Without the registry copy beside it, only a file with the declared content
+    is runnerctl's own; any other one stays.
+    """
+    policy = policies[name]
+    if name != "manager_ca" or inspection.path_info(policies["registry_ca"].path) is not None:
+        return _check_policy(policy)
+
+    info = inspection.path_info(policy.path)
+
+    return (
+        info is not None
+        and policy.content is not None
+        and inspection.is_owned_file(info, policy.uid)
+        and inspection.matches_metadata(info, policy.gid, policy.mode)
+        and inspection.certificate_text(policy.path) == policy.content.encode().decode("latin-1")
+    )
+
+
 def _link_exists(link: _Link, uid: int, gid: int) -> bool:
     if inspection.directory_change(link.path.parent, uid, gid, None).kind == "~":
         raise RunnerError(f"refuse drifted Runner enablement directory: {link.path.parent}")
@@ -116,7 +138,7 @@ def _context(
     entry = inspection.inspect_account(instance)
     home = paths.home_root / account["user"]
     policies = inspection.public_policy(instance, platform, home, entry.pw_gid if entry else None)
-    present = [_check_policy(policy) for policy in policies.values()]
+    present = [_policy_present(policies, name) for name in policies]
     pending = home / "gitlab-runner/config/.purge.pending"
     if entry is None:
         if (
@@ -433,13 +455,13 @@ def _stop_waiting(context: _Context) -> None:
 
 
 def _stop(context: _Context, intent: RetirementIntent) -> None:
-    for policy in context.policies.values():
-        _check_policy(policy)
+    for name in context.policies:
+        _policy_present(context.policies, name)
     operations.user_systemctl(context.entry, context.platform, "daemon-reload")
     service, socket = _states(context)
     _check_directories(context)
-    for policy in context.policies.values():
-        _check_policy(policy)
+    for name in context.policies:
+        _policy_present(context.policies, name)
     if service["ActiveState"] == "active":
         _storage(context)
         _uses_database(context, service)
@@ -479,7 +501,7 @@ def _retire(context: _Context, intent: RetirementIntent) -> None:
         if _link_exists(link, context.entry.pw_uid, context.entry.pw_gid):
             raise RunnerError("Runner enablement changed after services stopped")
     for name, policy in context.policies.items():
-        if _check_policy(policy):
+        if _policy_present(context.policies, name):
             if name == "system_ca" and not intent["trust"]:
                 intent["trust"] = True
                 _write_intent(context, intent)
@@ -490,8 +512,8 @@ def _retire(context: _Context, intent: RetirementIntent) -> None:
         operations.run([context.platform["trust"], "extract-compat"], public=True)
     _quiescent(context, _states(context))
     _check_directories(context)
-    for policy in context.policies.values():
-        if inspection.file_info(policy.path, policy.uid) is not None:
+    for name in context.policies:
+        if _policy_present(context.policies, name):
             raise RunnerError("Runner public policy reappeared during retirement")
     if any(
         _link_exists(link, context.entry.pw_uid, context.entry.pw_gid) for link in context.links
@@ -513,7 +535,7 @@ def purge(instance: dict[str, Any], platform: dict[str, str], *, paths: HostPath
     intent: RetirementIntent | None = inspection.retirement_intent(
         context.pending, context.entry.pw_uid, context.entry.pw_gid, context.digest
     )
-    present = any(_check_policy(policy) for policy in context.policies.values())
+    present = any(_policy_present(context.policies, name) for name in context.policies)
     linked = any(
         _link_exists(link, context.entry.pw_uid, context.entry.pw_gid) for link in context.links
     )

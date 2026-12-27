@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import dataclasses
 import errno
 import grp
@@ -17,6 +18,7 @@ import unittest
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import test_inspection as support
@@ -605,7 +607,7 @@ class RemovalTests(unittest.TestCase):
         rmdir = os.rmdir
 
         def refuse(path, *args, **kwargs):
-            if path == host.directory.name:
+            if path == operations.registry_staging(host.directory).name:
                 raise OSError("synthetic rmdir failure")
             return rmdir(path, *args, **kwargs)
 
@@ -638,6 +640,22 @@ class RemovalTests(unittest.TestCase):
         output, _ = host.invoke("--yes")
         self.assertEqual(output, "frontend: removed\n")
         self.assertFalse(host.directory.exists())
+
+    def test_foreign_staging_directory_keeps_the_registry_directory(self):
+        host = self.host(certificates="created")
+        staging = operations.registry_staging(host.directory)
+        host.f.owned(staging, mode=0o755)
+        host.f.owned(staging / "operator.conf", b"operator setting\n", 0o644)
+        blocker = (
+            f"registry certificate directory {host.directory}:"
+            f" staging directory {staging} blocks its removal"
+        )
+        output, _ = host.invoke(expected=1)
+        self.assertIn(f"- keep {blocker}\n", output)
+        _, error = host.invoke("--yes", expected=1)
+        self.assertIn(f"Runner removal left {blocker}", error)
+        self.assertEqual(list(host.directory.iterdir()), [host.record])
+        self.assertTrue((staging / "operator.conf").is_file())
 
     def test_keeps_an_operator_file_with_the_adapter_prefix(self):
         host = self.host(certificates="created")
@@ -693,12 +711,14 @@ class RemovalTests(unittest.TestCase):
         self.assertIn(f"cannot remove registry certificate directory: {host.directory}", error)
         self.assertTrue(host.record.is_file())
 
-    def test_a_record_that_cannot_be_restored_names_the_manual_rmdir(self):
+    def test_a_directory_whose_record_cannot_be_restored_is_removed_by_a_retry(self):
         host = self.host(certificates="created")
+        staging = operations.registry_staging(host.directory)
+        host.root_owned.add(staging)
         rmdir, open_ = os.rmdir, os.open
 
         def busy(path, *args, **kwargs):
-            if path == host.directory.name:
+            if path == staging.name:
                 raise OSError(errno.EBUSY, "synthetic rmdir failure")
             return rmdir(path, *args, **kwargs)
 
@@ -712,18 +732,50 @@ class RemovalTests(unittest.TestCase):
             mock.patch.object(os, "open", side_effect=full),
         ):
             _, error = host.invoke("--yes", expected=1)
-            self.assertIn(f"registry certificate directory {host.directory}", error)
-            self.assertIn("record is lost", error)
-            self.assertIn("rmdir", error)
-            self.assertFalse(host.record.exists())
-            # The public entry point keeps the cause of the lost record.
-            host.record.write_text("fixture record\n")
-            with self.assertRaises(operations.RunnerError) as raised:
-                operations.withdraw_registry_directory(host.directory)
-        self.assertFalse(host.record.exists())
-        cause = raised.exception.__cause__
-        self.assertIsInstance(cause, OSError)
-        self.assertEqual(cause.errno, errno.ENOSPC)
+
+        self.assertIn(f"registry certificate directory: {host.directory}", error)
+        self.assertIn(f"it is now {staging}", error)
+        self.assertEqual(list(staging.iterdir()), [])
+        output, _ = host.invoke("--yes")
+        self.assertEqual(output, "frontend: removed\n")
+        self.assertFalse(staging.exists())
+
+    def appearing(self, *, late):
+        """Remove while another program adds a file: before the rename, or `late` after it."""
+        host = self.host(certificates="created")
+        added = host.directory / (".nix-adapter-" + "0" * 32)
+        staging = operations.registry_staging(host.directory)
+        libc, unlink = ctypes.CDLL(None, use_errno=True), os.unlink
+
+        def rename(*args):
+            if not late and host.directory.exists():
+                added.write_text("another program\n")
+
+            return libc.renameat2(*args)
+
+        def remove(path, *args, **kwargs):
+            if late and path == host.record.name:
+                (staging / added.name).write_text("another program\n")
+
+            return unlink(path, *args, **kwargs)
+
+        with (
+            mock.patch.object(ctypes, "CDLL", return_value=SimpleNamespace(renameat2=rename)),
+            mock.patch.object(os, "unlink", side_effect=remove),
+            mock.patch.object(os, "fchown"),
+        ):
+            _, error = host.invoke("--yes", expected=1)
+
+        self.assertIn(f"cannot remove registry certificate directory: {host.directory}", error)
+        self.assertEqual(sorted(host.directory.iterdir()), sorted([host.record, added]))
+        self.assertEqual(added.read_text(), "another program\n")
+        self.assertFalse(staging.exists())
+
+    def test_a_file_that_appears_before_the_rename_stays_in_place(self):
+        self.appearing(late=False)
+
+    def test_a_file_that_appears_after_the_rename_returns_to_its_place(self):
+        self.appearing(late=True)
 
     def rmdir_then(self, host, error):
         """Patch `os.rmdir` to remove the registry directory and then raise `error`."""
@@ -731,7 +783,7 @@ class RemovalTests(unittest.TestCase):
 
         def vanish(path, *args, **kwargs):
             rmdir(path, *args, **kwargs)
-            if path == host.directory.name:
+            if path == operations.registry_staging(host.directory).name:
                 raise error
 
         return mock.patch.object(os, "rmdir", side_effect=vanish)
@@ -758,7 +810,7 @@ class RemovalTests(unittest.TestCase):
         rmdir = os.rmdir
 
         def refuse(path, *args, **kwargs):
-            if path == host.directory.name:
+            if path == operations.registry_staging(host.directory).name:
                 raise OSError(errno.EBUSY, "synthetic rmdir failure")
             return rmdir(path, *args, **kwargs)
 

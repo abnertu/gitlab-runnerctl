@@ -618,6 +618,10 @@ class RunnerControlTests(unittest.TestCase):
                 self.assertEqual(calls[-1][1:4], ["network", "rm", "--force"])
 
 
+class Crash(BaseException):
+    """The end of the process; no error handler runs for it."""
+
+
 class ReconcileTests(unittest.TestCase):
     """Reconcile against a fake host: idempotence, retry and drift handling."""
 
@@ -916,6 +920,285 @@ class ReconcileTests(unittest.TestCase):
             (staging / name).write_text("fixture content\n")
         return staging
 
+    def move_host(self, host: str = "new.gitlab.example") -> Path:
+        """Declare another GitLab host. Return its registry directory."""
+        gitlab = self.instance["gitlab"]
+        old = gitlab_hostname(self.instance)
+        for key in ("url", "healthUrl"):
+            gitlab[key] = gitlab[key].replace(old, host)
+
+        return Path(self.platform["containerCertsDirectory"]) / host
+
+    def copies(self, directory: Path) -> tuple[Path, Path]:
+        """The manager copy and the registry copy of the GitLab host of `directory`."""
+        certs = self.root / "gitlab-runner/config/certs"
+
+        return certs / f"{directory.name}.crt", directory / self.copy_name()
+
+    def reported(self) -> str:
+        """Reconcile, and return what it prints to stdout."""
+        output = StringIO()
+        with redirect_stdout(output):
+            self.quiet()
+
+        return output.getvalue()
+
+    def test_changed_host_removes_the_copies_of_the_old_host(self) -> None:
+        for dropped in (False, True):
+            with self.subTest(dropped=dropped):
+                old = self.with_ca()
+                self.quiet()
+                new = self.move_host(f"{'dropped' if dropped else 'new'}.example")
+                if dropped:
+                    self.drop_ca()
+
+                self.assertTrue(self.quiet())
+                for path in (*self.copies(old), old):
+                    self.assertFalse(path.exists(), path)
+
+                for path in (*self.copies(new), operations.registry_record(new)):
+                    self.assertEqual(path.exists(), not dropped, path)
+
+                self.assertFalse(self.quiet())
+
+    def test_changed_host_keeps_and_names_a_directory_with_another_entry(self) -> None:
+        old = self.with_ca()
+        self.quiet()
+        # A second instance uses the same GitLab host.
+        other = old / "runnerctl-other.crt"
+        other.write_text("other fixture certificate\n")
+        self.move_host()
+        self.assertIn(f"keep registry certificate directory {old}:", self.reported())
+        self.assertFalse(any(path.exists() for path in self.copies(old)))
+        self.assertEqual(sorted(old.iterdir()), sorted([operations.registry_record(old), other]))
+        self.assertEqual(self.reported(), "")
+
+    def test_changed_host_keeps_an_empty_directory_without_a_record(self) -> None:
+        old = self.with_ca()
+        old.mkdir(parents=True)
+        self.quiet()
+        self.move_host()
+        self.assertIn(f"keep registry certificate directory {old}:", self.reported())
+        self.assertEqual(list(old.iterdir()), [])
+
+    def test_manager_certificate_without_its_registry_copy_stays(self) -> None:
+        declared = self.with_ca()
+        self.quiet()
+        operator = self.copies(declared.with_name("operator.example"))[0]
+        operator.write_text("operator fixture certificate\n")
+        self.quiet()
+        self.move_host()
+        self.quiet()
+        self.drop_ca()
+        self.quiet()
+        self.assertEqual(operator.read_text(), "operator fixture certificate\n")
+
+    def test_operator_manager_certificate_of_the_declared_host_stays_without_a_ca(self) -> None:
+        # GitLab Runner reads this path by itself, so an operator can use it without a declared CA.
+        declared = self.with_ca()
+        self.drop_ca()
+        operator = self.copies(declared)[0]
+        self.quiet()
+        operator.parent.mkdir(mode=0o700)
+        operator.write_text("operator fixture certificate\n")
+        self.assertFalse(self.quiet())
+        self.assertEqual(operator.read_text(), "operator fixture certificate\n")
+
+    def test_changed_host_keeps_a_copy_that_an_operator_replaced(self) -> None:
+        old = self.with_ca()
+        self.quiet()
+        manager, registry = self.copies(old)
+        original = registry.read_text()
+        self.move_host()
+
+        def replace(path):
+            path.unlink()
+            path.write_bytes(b"\xff operator fixture certificate\n")
+
+        def link(path):
+            path.unlink()
+            path.symlink_to(self.root / "public.crt")
+
+        def hard_link(path):
+            path.with_suffix(".bak").hardlink_to(path)
+
+        def disown(path):
+            self.not_root.add(path)
+
+        cases = (
+            (manager, replace),
+            (registry, replace),
+            (manager, link),
+            (registry, link),
+            (manager, hard_link),
+            (registry, hard_link),
+            (registry, disown),
+        )
+        for path, change in cases:
+            with self.subTest(path=path, change=change.__name__):
+                for copy_path in (manager, registry):
+                    copy_path.unlink(missing_ok=True)
+                    copy_path.write_text(original)
+
+                self.not_root.clear()
+                change(path)
+                before = {p: (p.lstat().st_ino, p.read_bytes()) for p in (manager, registry)}
+                output = self.reported()
+                self.assertIn(f"keep CA copies {manager} and {registry}:", output)
+                self.assertEqual(
+                    {p: (p.lstat().st_ino, p.read_bytes()) for p in (manager, registry)}, before
+                )
+                self.assertTrue(operations.registry_record(old).is_file())
+                path.with_suffix(".bak").unlink(missing_ok=True)
+
+    def test_changed_host_does_not_follow_a_linked_registry_directory(self) -> None:
+        old = self.with_ca()
+        self.quiet()
+        alias = old.with_name("alias.example")
+        alias.symlink_to(old, target_is_directory=True)
+        manager = self.copies(alias)[0]
+        manager.write_text(self.copies(old)[0].read_text())
+        self.quiet()
+        self.assertTrue(alias.is_symlink())
+        self.assertTrue(manager.is_file())
+        self.assertTrue(all(path.is_file() for path in self.copies(old)))
+
+    def crash(self, name: str, target: str, *, after: bool = False):
+        """Patch `os.<name>` to end the process at the call for `target`."""
+        call = getattr(os, name)
+
+        def stop(path, *args, **kwargs):
+            if path != target:
+                return call(path, *args, **kwargs)
+
+            if after:
+                call(path, *args, **kwargs)
+
+            raise Crash
+
+        return mock.patch.object(os, name, side_effect=stop)
+
+    def test_interrupted_withdrawal_of_an_old_host_is_finished_by_the_next_reconcile(self) -> None:
+        for number, stop in enumerate(
+            (
+                "manager",
+                "manager gone",
+                "registry",
+                "registry gone",
+                "record",
+                "record gone",
+                "rmdir",
+            )
+        ):
+            with self.subTest(stop=stop):
+                old = self.with_ca()
+                self.quiet()
+                manager, registry = self.copies(old)
+                record, staging = operations.registry_record(old), operations.registry_staging(old)
+                target = {"manager": manager, "registry": registry, "record": record}.get(
+                    stop.split()[0], staging
+                )
+                self.move_host(f"next{number}.example")
+                call = "rmdir" if stop == "rmdir" else "unlink"
+                with (
+                    self.crash(call, target.name, after=stop.endswith("gone")),
+                    redirect_stderr(StringIO()),
+                    self.assertRaises(Crash),
+                ):
+                    self.reconcile()
+
+                self.assertTrue(self.pending.exists())
+                self.assertTrue(old.exists() or staging.exists())
+                self.assertTrue(self.quiet())
+                self.assertFalse(any(p.exists() for p in (manager, registry, old, staging)))
+                self.assertFalse(self.pending.exists())
+
+    def test_interrupted_install_leaves_nothing_after_a_host_change(self) -> None:
+        names = ("record", "registry", "manager", "system")
+        for number, stop in enumerate((*names, "rename")):
+            for after in (False, True) if stop != "rename" else (False,):
+                with self.subTest(stop=stop, after=after):
+                    old = self.with_ca()
+                    old = self.move_host(f"first{number}{after:d}.example")
+                    manager, registry = self.copies(old)
+                    staging = operations.registry_staging(old)
+                    target = {
+                        "record": operations.registry_record(staging),
+                        "registry": registry,
+                        "manager": manager,
+                        "system": Path(self.platform["caAnchorDirectory"]) / self.copy_name(),
+                    }.get(stop)
+                    target_write = operations.atomic_write
+
+                    def stopped(path, *args, target=target, after=after, call=target_write, **kw):
+                        if path != target:
+                            return call(path, *args, **kw)
+
+                        if after:
+                            call(path, *args, **kw)
+
+                        raise Crash
+
+                    def no_rename(*_args):
+                        raise Crash
+
+                    patch = (
+                        self.libc(no_rename)
+                        if stop == "rename"
+                        else mock.patch.object(operations, "atomic_write", side_effect=stopped)
+                    )
+                    with patch, redirect_stderr(StringIO()), self.assertRaises(Crash):
+                        self.reconcile()
+
+                    self.move_host(f"second{number}{after:d}.example")
+                    self.assertTrue(self.quiet())
+                    self.assertFalse(any(p.exists() for p in (manager, registry, old, staging)))
+                    self.assertFalse(self.quiet())
+
+    def test_leftover_directory_of_another_host_goes_without_a_restart(self) -> None:
+        declared = self.with_ca()
+        self.quiet()
+        for staged in (False, True):
+            with self.subTest(staged=staged):
+                other = declared.with_name("other.example")
+                leftover = operations.registry_staging(other) if staged else other
+                leftover.mkdir()
+                operations.registry_record(leftover).write_text("fixture record\n")
+                self.calls.clear()
+                self.assertTrue(self.quiet())
+                self.assertFalse(leftover.exists())
+                self.assertFalse(self.restarted())
+                self.assertFalse(self.quiet())
+
+    def test_foreign_staging_directory_of_another_host_stays(self) -> None:
+        declared = self.with_ca()
+        self.quiet()
+        staging = self.staging(declared.with_name("other.example"), "operator.conf")
+        self.assertFalse(self.quiet())
+        self.assertTrue((staging / "operator.conf").is_file())
+
+    def test_foreign_staging_directory_keeps_the_directory_of_an_old_host(self) -> None:
+        old = self.with_ca()
+        self.quiet()
+        staging = self.staging(old, "operator.conf")
+        self.move_host()
+        keep = (
+            f"keep registry certificate directory {old}:"
+            f" staging directory {staging} blocks its removal\n"
+        )
+        self.assertEqual(self.reported(), keep)
+        self.assertFalse(any(path.exists() for path in self.copies(old)))
+        # The report stays until the operator acts, and it is no change.
+        self.assertEqual(self.reported(), keep)
+        with redirect_stdout(StringIO()):
+            self.assertFalse(self.quiet())
+
+        self.assertEqual(list(old.iterdir()), [operations.registry_record(old)])
+        self.assertTrue((staging / "operator.conf").is_file())
+        (staging / "operator.conf").unlink()
+        self.assertTrue(self.quiet())
+        self.assertFalse(old.exists() or staging.exists())
+
     def test_dropped_ca_removes_the_registry_directory(self) -> None:
         directory = self.with_ca()
         self.quiet()
@@ -990,7 +1273,7 @@ class ReconcileTests(unittest.TestCase):
         kept = directory / "operator.conf"
         kept.write_text("kept fixture content\n")
         self.drop_ca()
-        self.quiet()
+        self.assertIn(f"keep registry certificate directory {directory}:", self.reported())
         self.assertEqual(
             sorted(directory.iterdir()), sorted([operations.registry_record(directory), kept])
         )
@@ -1069,7 +1352,7 @@ class ReconcileTests(unittest.TestCase):
         rmdir = os.rmdir
 
         def refuse(path, *args, **kwargs):
-            if path == directory.name:
+            if path == operations.registry_staging(directory).name:
                 raise OSError(errno.EBUSY, "synthetic rmdir failure")
             return rmdir(path, *args, **kwargs)
 

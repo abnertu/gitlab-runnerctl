@@ -83,7 +83,7 @@ class _Observation:
     linger: Path | None
     copies: list[Path]
     registry: list[operations.RegistryWithdrawal]
-    blockers: list[Path]
+    blockers: list[str]
     registration: Literal["present", "absent", "invalid"]
     metadata: dict[str, str] = field(repr=False)
     trust: bool
@@ -321,7 +321,7 @@ def _items(observed: _Observation, *, keep_gitlab: bool) -> list[str]:
     items.extend(f"remove CA copy {path}" for path in observed.copies)
     for withdrawal in observed.registry:
         items.extend(withdrawal.items())
-    items.extend(f"keep {_blocked(path)}" for path in observed.blockers)
+    items.extend(f"keep {blocker}" for blocker in observed.blockers)
     if observed.trust:
         items.append("refresh host trust")
     if not observed.host:
@@ -569,13 +569,6 @@ def _remove_identity(observed: _Observation) -> None:
         )
 
 
-def _blocked(temporary: Path) -> str:
-    return (
-        f"registry certificate directory {temporary.parent}:"
-        f" temporary file {temporary} blocks its removal"
-    )
-
-
 def _verify(observed: _Observation) -> None:
     after = _observe(observed.instance, observed.platform, observed.paths)
     remaining = {
@@ -589,7 +582,7 @@ def _verify(observed: _Observation) -> None:
     }
     remaining |= {
         f"registry certificate directory {item.directory}": True for item in after.registry
-    } | {_blocked(path): True for path in after.blockers}
+    } | dict.fromkeys(after.blockers, True)
     for item, present in remaining.items():
         if present:
             raise RunnerError(f"Runner removal left {item}")

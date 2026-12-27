@@ -117,6 +117,15 @@ def read_public_text(path: Path, uid: int) -> str:
         raise RunnerError(f"cannot read public Runner policy: {path}") from None
 
 
+def certificate_text(path: Path) -> str:
+    """The content of a certificate copy; each byte maps to one character."""
+    with (
+        directory_fd(path.parent) as parent,
+        regular_file(parent, path.name, encoding="latin-1", preserve_newlines=True) as (stream, _),
+    ):
+        return stream.read()
+
+
 def _public_file(path: Path, uid: int, gid: int | None, mode: int, expected: str | None) -> Change:
     info = file_info(path, uid)
     if info is None:
@@ -268,36 +277,61 @@ def _policy_change(policy: PublicPolicy) -> Change:
     return _public_file(policy.path, policy.uid, policy.gid, policy.mode, policy.content)
 
 
-def _certificates(policies: dict[str, PublicPolicy]) -> list[Change]:
-    copies = [policies[name] for name in ("manager_ca", "system_ca", "registry_ca")]
+def _certificates(
+    instance: dict[str, Any], platform: dict[str, str], policies: dict[str, PublicPolicy]
+) -> list[Change]:
+    manager, system, registry = (
+        policies[name] for name in ("manager_ca", "system_ca", "registry_ca")
+    )
     changes: list[Change] = []
-    if copies[0].content is not None:
-        for policy in copies:
-            changes.append(
-                directory_change(
-                    policy.path.parent, policy.uid, policy.gid, 0o700 if policy.uid != 0 else 0o755
-                )
-            )
-    changes.extend(_policy_change(policy) for policy in copies)
-    if copies[0].content is None:
-        # Local import: operations imports this module.
-        from .operations import registry_blockers, registry_withdrawals
+    if registry.content is None:
+        changes.append(_policy_change(system))
+    else:
+        changes.append(directory_change(manager.path.parent, manager.uid, manager.gid, 0o700))
+        changes.append(directory_change(system.path.parent, system.uid, system.gid, 0o755))
+        changes.append(directory_change(registry.path.parent, registry.uid, registry.gid, 0o755))
+        changes.extend(_policy_change(policy) for policy in (manager, system, registry))
 
-        registry = policies["registry_ca"].path
+    changes.extend(_withdrawals(instance, platform, manager))
+
+    return changes
+
+
+def _withdrawals(
+    instance: dict[str, Any], platform: dict[str, str], manager: PublicPolicy
+) -> list[Change]:
+    """The withdrawal of each GitLab host without a declared CA, as `reconcile` does it."""
+    # Local import: operations imports this module.
+    from .operations import copy_withdrawals, registry_keeps, registry_withdrawals
+
+    changes: list[Change] = []
+    for withdrawal in copy_withdrawals(instance, platform, manager.path.parent, manager.uid):
+        if withdrawal.kept is not None:
+            changes.append(Change("-", withdrawal.kept))
+            continue
+
+        registry = withdrawal.registry
+        changes.extend(
+            Change("~", f"remove managed public policy {path}") for path in withdrawal.copies
+        )
         changes.extend(
             Change("~", item)
-            for withdrawal in registry_withdrawals(registry.parent, registry)
-            for item in withdrawal.items()
+            for directory in registry_withdrawals(registry.parent, registry)
+            for item in directory.items()
         )
         changes.extend(
-            Change(
-                "-",
-                f"keep registry certificate directory {path.parent}:"
-                f" temporary file {path} blocks its removal",
+            Change("-", reason)
+            for reason in registry_keeps(
+                registry.parent, registry, withdrawn=bool(withdrawal.copies)
             )
-            for path in registry_blockers(registry.parent, registry)
         )
+
     return changes
+
+
+def is_owned_file(info: os.stat_result, uid: int) -> bool:
+    """Whether `info` is a regular file of `uid` with one link, as runnerctl writes it."""
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == uid
 
 
 def inspect_policy(
@@ -338,7 +372,7 @@ def inspect_policy(
     policies = public_policy(instance, platform, home, gid)
     changes.extend(_policy_change(policies[name]) for name in ("template", "unit"))
     changes.append(_runtime_config(config / "config.toml", uid, gid))
-    changes.extend(_certificates(policies))
+    changes.extend(_certificates(instance, platform, policies))
     retiring = retirement_intent(
         config / ".purge.pending", uid, gid, retirement_digest(instance, policies)
     )

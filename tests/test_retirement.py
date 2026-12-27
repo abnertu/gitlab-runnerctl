@@ -18,6 +18,7 @@ import test_inspection as support
 
 from runnerctl import inspection, operations, retirement
 from runnerctl.config import load_instances
+from runnerctl.model import gitlab_hostname
 
 
 class RetirementCliTests(unittest.TestCase):
@@ -352,6 +353,45 @@ class RetirementCliTests(unittest.TestCase):
         self.f.invoke("purge")
         self.assertFalse(self.directory.exists())
         self.assertFalse(self.pending.exists())
+        self.assert_retained()
+
+    def test_purge_leaves_an_operator_manager_certificate_without_a_registry_copy(self):
+        certificate = self.f.private.parent / f"certs/{gitlab_hostname(self.f.instance)}.crt"
+        self.f.owned(certificate.parent)
+        self.f.owned(certificate, b"\xff operator fixture certificate\n", 0o644)
+        before = certificate.stat()
+        self.f.invoke("purge")
+        self.assertFalse(self.unit.exists())
+        self.assertFalse(self.pending.exists())
+        self.assertEqual(certificate.stat(), before)
+        output, _ = self.f.invoke("purge")
+        self.assertIn("unchanged", output)
+
+    def test_purge_without_a_registry_copy_removes_only_the_declared_manager_certificate(self):
+        policies = self.add_certificates()
+        policy = policies["manager_ca"]
+        declared = policy.content.encode()
+        # Beside its registry copy, another content is drift of runnerctl's own file.
+        self.f.owned(policy.path, b"operator fixture certificate\n", 0o600)
+        _, error = self.f.invoke("purge", expected=1)
+        self.assertIn(f"refuse drifted Runner retirement policy: {policy.path}", error)
+        self.assertTrue(self.unit.exists())
+        policies["registry_ca"].path.unlink()
+        for name, content, mode in (
+            ("other content", b"operator fixture certificate\n", 0o600),
+            ("other mode", declared, 0o640),
+        ):
+            with self.subTest(name):
+                self.f.owned(policy.path, content, mode)
+                self.f.invoke("purge")
+                self.assertFalse(self.unit.exists())
+                self.assertFalse(self.pending.exists())
+                self.assertEqual(policy.path.read_bytes(), content)
+
+        self.f.owned(policy.path, declared, 0o600)
+        output, _ = self.f.invoke("purge")
+        self.assertIn("frontend: changed", output)
+        self.assertFalse(policy.path.exists())
         self.assert_retained()
 
     def test_purge_keeps_a_registry_directory_with_an_operator_file(self):

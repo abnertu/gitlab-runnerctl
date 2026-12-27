@@ -21,7 +21,7 @@ Run `plan <instance>` to list the static policy changes. Use `plan --json` for a
 | `+` | `reconcile` creates this item. |
 | `~` | `reconcile` changes this item. |
 | `=` | The item matches the declaration. |
-| `-` | The check is deferred to reconciliation, or the content is not observed. |
+| `-` | The check is deferred to reconciliation, the content is not observed, or `reconcile` keeps the item. |
 
 These commands inspect account identity, subordinate allocations, public policy and pending markers.
 They run no native runtime command.
@@ -36,12 +36,14 @@ Run `reconcile <instance>` to converge the instance. It does these steps in orde
 
 1. It checks the prerequisites.
 2. It prepares the account, the sub-IDs and the runtime.
-3. It reconciles the trust and the configuration.
+3. It reconciles the trust and the configuration, and removes the CA copies of an [old GitLab host](removal.md#old-gitlab-host).
 4. It prepares the user services.
 5. It prepares the manager image.
 6. It converges the Runner service.
 
 It prints `<instance>: changed` or `<instance>: unchanged`.
+Before that line, stdout has one `keep` line for each CA copy or directory of an [old GitLab host](removal.md#old-gitlab-host) that stays.
+Each line gives the paths and the reason. `plan` shows the same lines with the kind `-`.
 Reconciliation checks password locks, native commands, networking, GitLab health, services, images and containers.
 It checks static ownership again before any native preparation.
 Restore a missing home of an existing account before reconciliation.

@@ -84,7 +84,8 @@ A declared CA puts a copy in `<containerCertsDirectory>/<GitLab host>/`, the reg
 When `reconcile` creates that directory, it adds the record file `.runnerctl-created`.
 Podman reads only `*.crt`, `*.cert` and `*.key` files there, so it ignores the record.
 runnerctl removes the directory only when it created it and only its record remains.
-`reconcile` without the CA, `purge` and `remove` apply this rule.
+`reconcile` applies this rule without the CA and for an [old GitLab host](#old-gitlab-host).
+`purge` and `remove` also apply it.
 `plan` lists the removal.
 
 The directory stays in these cases:
@@ -92,7 +93,8 @@ The directory stays in these cases:
 - it existed before `reconcile`;
 - it holds an operator file;
 - it holds the CA copy of another instance with the same GitLab host;
-- it holds a `.nix-adapter-<hex>` temporary file.
+- it holds a `.nix-adapter-<hex>` temporary file;
+- its staging directory holds other content.
 
 Another program that uses nix-adapter can be writing such a temporary file, so runnerctl never removes it.
 The preview, `plan` and the removal error name the file that keeps the directory.
@@ -104,26 +106,62 @@ To recover:
 3. Run the command again.
 
 A directory without a record stays, as from runnerctl 0.4.5 or earlier.
+An interruption of runnerctl 0.10.2 or earlier can also leave an empty one.
 Remove an empty one once with `rmdir /etc/containers/certs.d/<host>`.
 
 `reconcile` prepares the directory as `<containerCertsDirectory>/.runnerctl-staging-<GitLab host>`.
 Then it renames it into place, and refuses when the target already exists.
+To remove the directory, runnerctl first renames it to that staging name. Then it deletes the record and the directory.
+So an interruption leaves only a directory that the next run finds by its record or its name.
 Only runnerctl writes there, under its lock.
 The next `reconcile` reuses a staging directory that holds at most the record and `.nix-adapter-<hex>` temporary files.
 It deletes those temporary files.
 A withdrawal removes such a staging directory.
-`reconcile` refuses a staging directory with other content, with `unexpected registry certificate staging directory`.
-To recover:
+When `reconcile` must create the directory, it refuses a staging directory with other content.
+It then fails with `unexpected registry certificate staging directory`.
+A withdrawal keeps the registry certificate directory instead.
+`plan` and `reconcile` show `keep registry certificate directory <path>: staging directory <path> blocks its removal`.
+`remove` fails with the same reason. To recover:
 
 1. Inspect the staging directory.
 2. Move the other files out of it.
 3. Run `reconcile` again.
 
-On a kernel or file system without `renameat2` and `RENAME_NOREPLACE`, `reconcile` refuses to create the directory.
+On a kernel or file system without `renameat2` and `RENAME_NOREPLACE`, runnerctl refuses to create or remove the directory.
 It then fails with `cannot create registry certificate directory without renameat2 and RENAME_NOREPLACE: <path>`.
-A failed `rmdir` writes the record again.
-If that write also fails, the error says that the record is lost.
-Then remove the empty directory by hand with `rmdir`.
+For a removal, the message starts with `cannot remove`.
+A failed removal writes the record again and renames the directory back.
+If that write also fails, the error says `it is now <staging path>`. Correct the cause, and run the command again.
+
+## Old GitLab host
+
+A declaration can change its GitLab host. The next `reconcile` then removes the CA copies of the old host.
+It finds each old host by the file `<containerCertsDirectory>/<old host>/runnerctl-<service>.crt`.
+Without a declared CA, it treats the declared host in the same way.
+For each old host, it removes these items in order:
+
+1. `config/certs/<old host>.crt` in the `gitlab-runner` directory of the account.
+2. `<containerCertsDirectory>/<old host>/runnerctl-<service>.crt`.
+3. The registry certificate directory, when the [rule](#registry-certificate-directory) allows it.
+
+It also removes each registry certificate directory that holds only the record, and each staging directory of its own.
+Such a directory is the rest of an interrupted run, also of another instance.
+The next `reconcile` of that instance creates its directory again when it needs one.
+This cleanup alone prints `<instance>: changed`, but it does not restart the Runner.
+
+After an interruption, the next `reconcile` removes the remaining items.
+When the directory stays, the output names it.
+
+A file `config/certs/<host>.crt` without its registry copy belongs to the operator, and it stays.
+runnerctl keeps both copies when their contents differ, or when one has a foreign owner or type.
+The output then names both files. Remove by hand each one that no program needs.
+
+`plan` compares the same files and lists the same removals and `keep` lines.
+
+`purge` also leaves a `config/certs/<host>.crt` without its registry copy, unless it has the declared content.
+
+`purge` and `remove` find only the declared host.
+Run `reconcile` after a host change, before you run one of them.
 
 ## Recover from an interrupted removal
 

@@ -68,6 +68,9 @@ DEFAULT_PATHS = HostPaths()
 REGISTRY_RECORD = ".runnerctl-created"
 """Podman reads only `*.crt`, `*.cert` and `*.key` from a registry certificate directory."""
 
+REGISTRY_STAGING = ".runnerctl-staging-"
+"""The name prefix of a directory that only runnerctl writes, under its lock."""
+
 REGISTRY_RECORD_TEXT = "runnerctl created this directory; it removes it with its last copy\n"
 
 
@@ -488,8 +491,8 @@ def registry_record(directory: Path) -> Path:
 
 
 def registry_staging(directory: Path) -> Path:
-    """The directory where runnerctl prepares `directory` with its record."""
-    return directory.parent / f".runnerctl-staging-{directory.name}"
+    """The directory where runnerctl prepares and removes `directory`."""
+    return directory.parent / f"{REGISTRY_STAGING}{directory.name}"
 
 
 ADAPTER_TEMPORARY = re.compile(r"\.nix-adapter-[0-9a-f]{32}")
@@ -568,17 +571,16 @@ def _write_record(directory: Path) -> None:
     atomic_write(registry_record(directory), REGISTRY_RECORD_TEXT, mode=0o644, uid=0, gid=0)
 
 
-def _restore_record(directory: Path) -> None:
-    """Write the record again into `directory`; never create the directory."""
+def _restore_record(directory: Path, staging: Path) -> None:
+    """Write the record again into `staging`; never create the directory."""
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
     try:
-        _write_record_at(directory, flags)
+        _write_record_at(staging, flags)
     except (FileNotFoundError, FileExistsError):
         pass
     except OSError as error:
         raise RunnerError(
-            f"cannot remove registry certificate directory {directory}, and its record is lost;"
-            f" remove the directory by hand with rmdir when it is empty"
+            f"cannot remove registry certificate directory: {directory}; it is now {staging}"
         ) from error
 
 
@@ -603,24 +605,27 @@ def _renameat2() -> Callable[..., int] | None:
     return cast("Callable[..., int] | None", getattr(libc, "renameat2", None))
 
 
-def _rename_noreplace(parent: int, source: str, directory: Path) -> None:
-    """Rename `source` to `directory` under `parent`; refuse an existing `directory`."""
-    unsupported = (
-        "cannot create registry certificate directory without renameat2 and RENAME_NOREPLACE:"
-        f" {directory}"
-    )
+def _rename_noreplace(
+    parent: int, source: str, target: Path, action: Literal["create", "remove"]
+) -> None:
+    """Rename `source` to `target` under `parent`; refuse an existing `target`."""
+    directory = target if action == "create" else target.with_name(source)
+    failed = f"cannot {action} registry certificate directory"
+    unsupported = f"{failed} without renameat2 and RENAME_NOREPLACE: {directory}"
     renameat2 = _renameat2()
     if renameat2 is None:
         raise RunnerError(unsupported)
-    names = (os.fsencode(source), os.fsencode(directory.name))
+    names = (os.fsencode(source), os.fsencode(target.name))
     if renameat2(parent, names[0], parent, names[1], RENAME_NOREPLACE) == 0:
         return
     error = ctypes.get_errno()
+    if error == errno.ENOENT:
+        raise FileNotFoundError(error, os.strerror(error), source)
     if error == errno.EEXIST:
-        raise RunnerError(f"registry certificate directory appeared: {directory}")
+        raise RunnerError(f"registry certificate directory appeared: {target}")
     if error in (errno.ENOSYS, errno.EINVAL):
         raise RunnerError(unsupported)
-    raise RunnerError(f"cannot create registry certificate directory: {directory}")
+    raise RunnerError(f"{failed}: {directory}")
 
 
 def _create_registry_directory(directory: Path, before_change: Callable[[], None] | None) -> None:
@@ -647,26 +652,203 @@ def _create_registry_directory(directory: Path, before_change: Callable[[], None
         _write_record(staging)
         with directory_fd(staging) as descriptor:
             os.fsync(descriptor)
-        _rename_noreplace(parent, staging.name, directory)
+        _rename_noreplace(parent, staging.name, directory, "create")
         os.fsync(parent)
 
 
 def registry_withdrawals(directory: Path, copy: Path | None = None) -> list[RegistryWithdrawal]:
     """What a withdrawal removes once `copy` in `directory` is gone.
 
-    `directory` qualifies with its record; its staging directory qualifies
-    with at most the record and adapter temporary files.
+    `directory` qualifies with its record and a free staging name; its staging
+    directory qualifies with at most the record and adapter temporary files.
     """
+    removable = _recorded(directory, copy)[0] and not _foreign_staging(directory)
     found = [
-        RegistryWithdrawal(directory, ()) if _recorded(directory, copy)[0] else None,
+        RegistryWithdrawal(directory, ()) if removable else None,
         _staging(directory),
     ]
     return [withdrawal for withdrawal in found if withdrawal is not None]
 
 
-def registry_blockers(directory: Path, copy: Path | None = None) -> list[Path]:
-    """The adapter temporary files that keep the recorded `directory`."""
-    return _recorded(directory, copy)[1]
+def _foreign_staging(directory: Path) -> bool:
+    """Whether another program or an operator uses the staging name of `directory`."""
+    return (
+        inspection.path_info(registry_staging(directory)) is not None
+        and _staging(directory) is None
+    )
+
+
+def registry_blockers(directory: Path, copy: Path | None = None) -> list[str]:
+    """What keeps the recorded `directory`: adapter temporary files, or a foreign staging name."""
+    recorded, temporaries = _recorded(directory, copy)
+    blockers = [f"temporary file {path}" for path in temporaries]
+    if recorded and _foreign_staging(directory):
+        blockers = [f"staging directory {registry_staging(directory)}"]
+
+    return [
+        f"registry certificate directory {directory}: {blocker} blocks its removal"
+        for blocker in blockers
+    ]
+
+
+def registry_keeps(directory: Path, copy: Path, *, withdrawn: bool) -> list[str]:
+    """Why `directory` stays once `copy` is gone; empty when nothing keeps it.
+
+    Without a `withdrawn` copy, only a recorded directory is worth a report: any
+    other one belongs to an operator or to another instance.
+    """
+    blockers = registry_blockers(directory, copy)
+    if blockers:
+        return [f"keep {blocker}" for blocker in blockers]
+
+    if (
+        not withdrawn
+        or inspection.path_info(directory) is None
+        or registry_withdrawals(directory, copy)
+    ):
+        return []
+
+    keep = f"keep registry certificate directory {directory}:"
+    others = (_entries(directory) or set()) - {copy.name, REGISTRY_RECORD}
+    if others:
+        return [f"{keep} it holds other entries"]
+
+    return [f"{keep} runnerctl cannot prove that it created it"]
+
+
+@dataclass(frozen=True)
+class CopyWithdrawal:
+    """The withdrawal of the CA copies of one GitLab host without a declared CA.
+
+    `copies` holds the present copies in the order of their removal. `kept` is the
+    reason to leave them all, when runnerctl cannot prove that it wrote them.
+    """
+
+    registry: Path
+    copies: tuple[Path, ...]
+    kept: str | None
+
+
+def copy_withdrawals(
+    instance: dict[str, Any], platform: dict[str, str], certificates: Path, uid: int
+) -> list[CopyWithdrawal]:
+    """What `reconcile` withdraws, and what `plan` lists.
+
+    `certificates` holds the manager copies of the Runner account `uid`.
+    """
+    found: list[CopyWithdrawal] = []
+    for registry in _withdrawn_hosts(instance, platform):
+        manager = certificates / f"{registry.parent.name}.crt"
+        copies: tuple[Path, ...] = ()
+        kept = None
+        if inspection.path_info(registry) is not None:
+            if _own_copies(manager, registry, uid):
+                # The registry copy goes last: the next run finds an interrupted withdrawal by it.
+                copies = (registry,)
+                if inspection.path_info(manager) is not None:
+                    copies = (manager, registry)
+            else:
+                kept = (
+                    f"keep CA copies {manager} and {registry}: runnerctl cannot prove that it"
+                    " wrote both; remove by hand each one that no program needs"
+                )
+
+        found.append(CopyWithdrawal(registry, copies, kept))
+
+    return found
+
+
+def _withdrawn_hosts(instance: dict[str, Any], platform: dict[str, str]) -> list[Path]:
+    """The registry copy path of each GitLab host whose CA copies must go.
+
+    The name of a registry copy holds the service name, so it finds the hosts of
+    earlier declarations. A directory with only its record, or a staging directory,
+    is the rest of an interrupted operation. The copy itself can be absent.
+    """
+    root = Path(platform["containerCertsDirectory"])
+    name = f"runnerctl-{instance['runner']['serviceName']}.crt"
+    declared = root / gitlab_hostname(instance)
+    try:
+        with directory_fd(root) as descriptor:
+            entries = os.listdir(descriptor)
+    except FileNotFoundError:
+        entries = []
+
+    hosts = {entry.removeprefix(REGISTRY_STAGING) for entry in entries}
+    found = {
+        directory
+        for directory in (root / host for host in hosts if host and not host.startswith("."))
+        if _holds_copy(directory, name)
+        or _recorded(directory, None)[0]
+        or _staging(directory) is not None
+    }
+    if instance["gitlab"].get("caCertificate"):
+        found.discard(declared)
+    else:
+        found.add(declared)
+
+    return [directory / name for directory in sorted(found)]
+
+
+def _holds_copy(directory: Path, name: str) -> bool:
+    """Whether the real directory `directory` has an entry `name`; never follow a symlink."""
+    info = inspection.path_info(directory)
+
+    return (
+        info is not None
+        and stat.S_ISDIR(info.st_mode)
+        and inspection.path_info(directory / name) is not None
+    )
+
+
+def _own_copies(manager: Path, registry: Path, uid: int) -> bool:
+    """Whether runnerctl wrote both copies.
+
+    Its service name in the file name proves the registry copy. The manager copy
+    has a name that an operator can use too, so it must equal the registry copy.
+    """
+    registry_info = inspection.path_info(registry)
+    if registry_info is None or not inspection.is_owned_file(registry_info, 0):
+        return False
+
+    manager_info = inspection.path_info(manager)
+    if manager_info is None:
+        return True
+
+    return inspection.is_owned_file(manager_info, uid) and inspection.certificate_text(
+        manager
+    ) == inspection.certificate_text(registry)
+
+
+def _withdraw_copies(
+    instance: dict[str, Any],
+    entry: pwd.struct_passwd,
+    certificates: Path,
+    platform: dict[str, str],
+    before_change: Callable[[], None] | None,
+) -> bool:
+    """Remove the CA copies of each host without a declared CA; return whether one went away."""
+    changed = False
+    declared = gitlab_hostname(instance)
+    for withdrawal in copy_withdrawals(instance, platform, certificates, entry.pw_uid):
+        if withdrawal.kept is not None:
+            print(withdrawal.kept)
+            continue
+
+        for path in withdrawal.copies:
+            changed |= remove_managed_file(path, before_change)
+
+        directory = withdrawal.registry.parent
+        # A leftover directory of another host has no copy that this Runner reads, so its
+        # removal needs no pending marker, which would restart the service.
+        marks = bool(withdrawal.copies) or directory.name == declared
+        changed |= withdraw_registry_directory(directory, before_change if marks else None)
+        for reason in registry_keeps(
+            directory, withdrawal.registry, withdrawn=bool(withdrawal.copies)
+        ):
+            print(reason)
+
+    return changed
 
 
 def _unlink(descriptor: int, names: list[str], directory: Path) -> None:
@@ -681,26 +863,48 @@ def _unlink(descriptor: int, names: list[str], directory: Path) -> None:
             ) from None
 
 
-def _remove_registry_directory(withdrawal: RegistryWithdrawal) -> None:
-    directory = withdrawal.directory
+def _remove_staging(withdrawal: RegistryWithdrawal) -> None:
+    """Remove a staging directory; an interruption leaves one that the next run finds."""
+    staging = withdrawal.directory
     names = [path.name for path in withdrawal.temporaries] + [REGISTRY_RECORD]
     try:
-        with directory_fd(directory.parent) as parent:
-            with directory_fd(directory) as descriptor:
-                _unlink(descriptor, names, directory)
+        with directory_fd(staging.parent) as parent:
+            with directory_fd(staging) as descriptor:
+                _unlink(descriptor, names, staging)
                 os.fsync(descriptor)
-            try:
-                os.rmdir(directory.name, dir_fd=parent)
-            except FileNotFoundError:
-                return
-            except OSError:
-                _restore_record(directory)
-                raise RunnerError(
-                    f"cannot remove registry certificate directory: {directory}"
-                ) from None
+            os.rmdir(staging.name, dir_fd=parent)
             os.fsync(parent)
     except FileNotFoundError:
         return
+    except OSError:
+        raise RunnerError(f"cannot remove registry certificate directory: {staging}") from None
+
+
+def _remove_recorded(directory: Path) -> None:
+    """Remove the recorded `directory` through its staging name.
+
+    Without its record, only the staging name proves that runnerctl owns the
+    directory. So the rename comes before the record goes. A failure undoes both.
+    """
+    staging = registry_staging(directory)
+    if inspection.path_info(staging) is not None:
+        raise RunnerError(f"unexpected registry certificate staging directory: {staging}")
+
+    failed = f"cannot remove registry certificate directory: {directory}"
+    with contextlib.suppress(FileNotFoundError), directory_fd(directory.parent) as parent:
+        _rename_noreplace(parent, directory.name, staging, "remove")
+        os.fsync(parent)
+        try:
+            # `rmdir` refuses a file that another program added after the inspection.
+            _remove_staging(RegistryWithdrawal(staging, ()))
+        except RunnerError:
+            _restore_record(directory, staging)
+            with contextlib.suppress(FileNotFoundError):
+                _rename_noreplace(parent, staging.name, directory, "create")
+
+            os.fsync(parent)
+
+            raise RunnerError(failed) from None
 
 
 def withdraw_registry_directory(
@@ -714,7 +918,10 @@ def withdraw_registry_directory(
     for withdrawal in reversed(removable):
         if before_change is not None:
             before_change()
-        _remove_registry_directory(withdrawal)
+        if withdrawal.directory == directory:
+            _remove_recorded(directory)
+        else:
+            _remove_staging(withdrawal)
     return bool(removable)
 
 
@@ -727,8 +934,9 @@ def reconcile_ca(
 ) -> bool:
     """Install or remove the GitLab CA for the manager, the host and Podman.
 
-    Return whether a certificate changed. `before_change` runs before each
-    mutation.
+    Also remove the copies of each GitLab host that the declaration no longer
+    names. Return whether a certificate or its directory changed. `before_change`
+    runs before each mutation.
     """
     hostname = gitlab_hostname(instance)
     service_name = instance["runner"]["serviceName"]
@@ -757,6 +965,15 @@ def reconcile_ca(
             _create_registry_directory(registry_certificate.parent, before_change)
         for directory in (system_certificate.parent, registry_certificate.parent):
             ensure_directory(directory, mode=0o755, uid=0, gid=0)
+        # The registry copy goes first: it proves the manager copy, and finds an interrupted install.
+        registry_changed = atomic_write(
+            registry_certificate,
+            content,
+            mode=0o644,
+            uid=0,
+            gid=0,
+            before_change=before_change,
+        )
         manager_changed = atomic_write(
             manager_certificate,
             content,
@@ -773,21 +990,14 @@ def reconcile_ca(
             gid=0,
             before_change=mark_trust,
         )
-        registry_changed = atomic_write(
-            registry_certificate,
-            content,
-            mode=0o644,
-            uid=0,
-            gid=0,
-            before_change=before_change,
-        )
         changed = manager_changed or system_trust_changed or registry_changed
     else:
-        manager_changed = remove_managed_file(manager_certificate, before_change)
         system_trust_changed = remove_managed_file(system_certificate, mark_trust)
-        registry_changed = remove_managed_file(registry_certificate, before_change)
-        directory_changed = withdraw_registry_directory(registry_certificate.parent, before_change)
-        changed = manager_changed or system_trust_changed or registry_changed or directory_changed
+        changed = system_trust_changed
+
+    changed |= _withdraw_copies(
+        instance, entry, manager_certificate.parent, platform, before_change
+    )
     if system_trust_changed or trust_pending.exists():
         run([platform["trust"], "extract-compat"], public=True)
         remove_managed_file(trust_pending)
