@@ -963,8 +963,8 @@ def reconcile_ca(
         ensure_directory(manager_certificate.parent, mode=0o700, uid=entry.pw_uid, gid=entry.pw_gid)
         if inspection.path_info(registry_certificate.parent) is None:
             _create_registry_directory(registry_certificate.parent, before_change)
-        for directory in (system_certificate.parent, registry_certificate.parent):
-            ensure_directory(directory, mode=0o755, uid=0, gid=0)
+        # `inspect_policy` refused a registry directory with other metadata; never change it here.
+        ensure_directory(system_certificate.parent, mode=0o755, uid=0, gid=0)
         # The registry copy goes first: it proves the manager copy, and finds an interrupted install.
         registry_changed = atomic_write(
             registry_certificate,

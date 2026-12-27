@@ -133,6 +133,16 @@ For a removal, the message starts with `cannot remove`.
 A failed removal writes the record again and renames the directory back.
 If that write also fails, the error says `it is now <staging path>`. Correct the cause, and run the command again.
 
+### Directory of an operator
+
+runnerctl uses an existing directory with owner `0:0` and mode `0755`, and never removes it.
+It never changes the owner or the mode of an existing directory.
+With a declared CA, `preflight`, `plan`, `reconcile` and `purge` refuse other metadata before any change.
+The message gives the path, the owner and the mode. Do one of these two procedures:
+
+- Set the metadata by hand with `chown 0:0 <path>` and `chmod 0755 <path>`.
+- Remove the directory.
+
 ## Old GitLab host
 
 A declaration can change its GitLab host. The next `reconcile` then removes the CA copies of the old host.

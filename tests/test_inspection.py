@@ -580,6 +580,44 @@ class InspectionCliTests(unittest.TestCase):
             self.planned(),
         )
 
+    def test_operator_registry_directory_metadata_stops_before_any_change(self):
+        directory = self.declare_ca()
+        directory.mkdir(parents=True)
+        record = operations.registry_record(directory)
+        self.root_owned |= {directory, record}
+        info = self.system_info
+        cases = ((1234, 0, 0o755), (0, 1234, 0o755), (0, 0, 0o700), (0, 0, 0o700))
+        for number, (uid, gid, mode) in enumerate(cases):
+            if number == 3:
+                # The record gives no exception.
+                record.write_text("fixture record\n")
+
+            def found(path, uid=uid, gid=gid, mode=mode):
+                result = info(path)
+                if path == directory:
+                    fields = list(result)
+                    fields[0] = stat.S_IFDIR | mode
+                    fields[4:6] = [uid, gid]
+
+                    return os.stat_result(fields)
+
+                return result
+
+            self.lock_path.touch(mode=0o600)
+            before = self.snapshot()
+            with mock.patch.object(inspection, "path_info", side_effect=found):
+                for command in ("preflight", "plan", "reconcile"):
+                    with self.subTest(uid=uid, gid=gid, mode=mode, command=command):
+                        _, error = self.invoke(command, expected=1)
+                        self.assertIn(str(directory), error)
+                        self.assertIn(f"owner {uid}:{gid} and mode {mode:04o}", error)
+                        self.assertIn(f"chown 0:0 {directory}", error)
+                        self.assertIn(f"chmod 0755 {directory}", error)
+                        self.assertIn("or remove the directory", error)
+
+            self.assertEqual(self.snapshot(), before)
+            self.native.assert_not_called()
+
     def test_duplicate_numeric_allocation_blocks_both_preview_commands(self):
         self.ready()
         for path in (self.paths.subuid, self.paths.subgid):

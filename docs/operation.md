@@ -47,6 +47,7 @@ Each line gives the paths and the reason. `plan` shows the same lines with the k
 Reconciliation checks password locks, native commands, networking, GitLab health, services, images and containers.
 It checks static ownership again before any native preparation.
 Restore a missing home of an existing account before reconciliation.
+With a declared CA, `reconcile` refuses an existing [registry certificate directory](removal.md#directory-of-an-operator) with other metadata.
 
 A `reconcile` can fail after its first trust, configuration, unit, image or service change. It then leaves a pending marker.
 The next `reconcile` restarts or starts the service, and then clears the marker.

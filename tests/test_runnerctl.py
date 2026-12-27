@@ -1199,6 +1199,14 @@ class ReconcileTests(unittest.TestCase):
         self.assertTrue(self.quiet())
         self.assertFalse(old.exists() or staging.exists())
 
+    def test_existing_registry_directory_keeps_its_mode(self) -> None:
+        # Its metadata can change after the static inspection refused other values.
+        directory = self.with_ca()
+        directory.mkdir(parents=True)
+        directory.chmod(0o711)
+        self.quiet()
+        self.assertEqual(directory.stat().st_mode & 0o777, 0o711)
+
     def test_dropped_ca_removes_the_registry_directory(self) -> None:
         directory = self.with_ca()
         self.quiet()

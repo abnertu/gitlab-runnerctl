@@ -91,6 +91,26 @@ def directory_change(path: Path, uid: int, gid: int | None, mode: int | None) ->
     return Change("=", f"directory metadata matches {path}")
 
 
+def registry_directory_change(path: Path) -> Change:
+    """Describe the registry directory of the declared CA; refuse foreign metadata.
+
+    runnerctl creates it with the wanted owner and mode, so other metadata is an
+    operator's choice that runnerctl must not change.
+    """
+    info = path_info(path)
+    if info is not None and stat.S_ISDIR(info.st_mode):
+        mode = stat.S_IMODE(info.st_mode)
+        if (info.st_uid, info.st_gid, mode) != (0, 0, 0o755):
+            raise RunnerError(
+                f"registry certificate directory {path} has owner {info.st_uid}:{info.st_gid}"
+                f" and mode {mode:04o}, but runnerctl needs owner 0:0 and mode 0755;"
+                f" set them by hand with chown 0:0 {path} and chmod 0755 {path},"
+                " or remove the directory"
+            )
+
+    return directory_change(path, 0, 0, 0o755)
+
+
 def file_info(path: Path, uid: int) -> os.stat_result | None:
     """Inspect a single-link regular file and require its declared owner."""
     info = path_info(path)
@@ -289,7 +309,7 @@ def _certificates(
     else:
         changes.append(directory_change(manager.path.parent, manager.uid, manager.gid, 0o700))
         changes.append(directory_change(system.path.parent, system.uid, system.gid, 0o755))
-        changes.append(directory_change(registry.path.parent, registry.uid, registry.gid, 0o755))
+        changes.append(registry_directory_change(registry.path.parent))
         changes.extend(_policy_change(policy) for policy in (manager, system, registry))
 
     changes.extend(_withdrawals(instance, platform, manager))
