@@ -21,6 +21,22 @@
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
       # pyproject.toml holds the only version literal.
       inherit (builtins.fromTOML (builtins.readFile ./pyproject.toml)) project;
+
+      # The checks, `just fmt` and `nix fmt` use the same tools.
+      sourceTools = pkgs: [
+        pkgs.actionlint
+        pkgs.deadnix
+        pkgs.just
+        pkgs.nixfmt
+        pkgs.ruff
+        pkgs.rumdl
+        pkgs.shellcheck
+        pkgs.shfmt
+        pkgs.statix
+        pkgs.taplo
+        pkgs.yamlfmt
+        pkgs.yamllint
+      ];
     in
     {
       nixosModules.default = import ./nix/module.nix { inherit self; };
@@ -214,31 +230,40 @@
                 touch "$out"
               '';
 
-          source-lint =
-            pkgs.runCommand "gitlab-runnerctl-source-lint"
-              {
-                nativeBuildInputs = [
-                  pkgs.deadnix
-                  pkgs.nixfmt
-                  pkgs.statix
-                ];
-              }
-              ''
-                cd ${./.}
-                statix check .
-                deadnix --fail .
-                find . -name '*.nix' -exec nixfmt --check {} +
-                touch "$out"
-              '';
-
           source-format =
             pkgs.runCommand "gitlab-runnerctl-source-format"
               {
-                nativeBuildInputs = [ pkgs.ruff ];
+                nativeBuildInputs = sourceTools pkgs ++ [ pkgs.python3 ];
               }
               ''
-                ruff check --no-cache ${./.}
-                ruff format --no-cache --check ${./.}
+                cd ${./.}
+                ruff format --no-cache --check .
+                python scripts/blank-lines.py docs src tests
+                nixfmt --check flake.nix nix/*.nix
+                shfmt --diff docs/assets/demo/guest/*.sh
+                rumdl fmt --no-cache --check .
+                yamlfmt -lint .github .yamlfmt .yamllint.yml
+                taplo fmt --check
+                just --unstable --fmt --check
+                touch "$out"
+              '';
+
+          source-lint =
+            pkgs.runCommand "gitlab-runnerctl-source-lint"
+              {
+                nativeBuildInputs = sourceTools pkgs;
+              }
+              ''
+                cd ${./.}
+                ruff check --no-cache .
+                statix check .
+                deadnix --fail .
+                shellcheck docs/assets/demo/guest/*.sh
+                # This also checks each relative link and its anchor (MD057 and MD051).
+                rumdl check --no-cache .
+                yamllint --strict .github .yamlfmt .yamllint.yml
+                actionlint .github/workflows/*.yml
+                taplo lint
                 touch "$out"
               '';
 
@@ -251,13 +276,13 @@
                 ];
               }
               ''
-                pyright --project ${./.} ${./.}/src
+                cd ${./.}
+                pyright --pythonpath ${python}/bin/python
                 touch "$out"
               '';
         }
       );
 
-      # `nix fmt` formats every Nix and Python file below the current directory.
       formatter = forAllSystems (
         system:
         let
@@ -265,16 +290,8 @@
         in
         pkgs.writeShellApplication {
           name = "runnerctl-format";
-          runtimeInputs = [
-            pkgs.findutils
-            pkgs.nixfmt
-            pkgs.ruff
-          ];
-          text = ''
-            find . -name '*.nix' -not -path './.git/*' -exec nixfmt {} +
-            ruff check --select I --fix --quiet .
-            ruff format --quiet .
-          '';
+          runtimeInputs = sourceTools pkgs ++ [ pkgs.python3 ];
+          text = "just fmt";
         }
       );
 
@@ -286,16 +303,14 @@
         in
         {
           default = pkgs.mkShell {
-            packages = [
+            packages = sourceTools pkgs ++ [
               (pkgs.python3.withPackages (ps: [
                 ps.setuptools
                 ps.pytest
                 adapter
               ]))
               pkgs.pyright
-              pkgs.ruff
               pkgs.git-cliff
-              pkgs.just
             ];
           };
         }

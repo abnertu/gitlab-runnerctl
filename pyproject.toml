@@ -26,6 +26,8 @@ where = ["src"]
 [tool.ruff]
 line-length = 100
 target-version = "py313"
+# A copy from the code-quality skill. Replace it as a whole, never edit it.
+extend-exclude = ["scripts/blank-lines.py"]
 
 [tool.ruff.lint]
 select = [
@@ -60,6 +62,10 @@ ignore = ["E501"]
 max-complexity = 10
 
 [tool.pyright]
-include = ["src", "tests"]
+include = ["src", "tests", "docs"]
 pythonVersion = "3.13"
 typeCheckingMode = "strict"
+
+[tool.rumdl]
+# One paragraph or list item stays on one line.
+disable = ["MD013"]

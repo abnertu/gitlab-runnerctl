@@ -1,0 +1,8 @@
+root = true
+
+# shfmt reads these keys; the check source-format compares each script with them.
+[*.sh]
+indent_style = space
+indent_size = 2
+shell_variant = bash
+switch_case_indent = true

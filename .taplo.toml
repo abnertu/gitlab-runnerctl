@@ -1,0 +1,7 @@
+# retirement.conf is TOML too: the settings file of the container engine.
+include = ["**/*.toml", "src/runnerctl/*.conf"]
+
+[formatting]
+# Keep an array on one line or on several, as its author wrote it.
+array_auto_expand = false
+array_auto_collapse = false
