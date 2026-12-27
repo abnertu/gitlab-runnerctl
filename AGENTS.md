@@ -2,13 +2,10 @@
 
 gitlab-runnerctl converges dedicated rootless Podman GitLab Runner instances on a host.
 
-**Never read or print a Runner token.** Tests use the synthetic instances in `tests/fixtures/`.
-
 ## Runtime contracts
 
 - `register` takes the token only through `GITLAB_RUNNER_TOKEN`.
 - `remove` passes the stored token to curl only on stdin.
-- Keep the token out of argv, logs, progress output and error messages.
 - Use only the lock `/run/lock/runnerctl.lock`, with the label `Runner operation`. Never share a lock with another tool.
 - Keep each instance on its own account, with `concurrent = 1`.
 - On the `nixos` platform, the NixOS configuration owns the account, its sub-ID ranges and linger. runnerctl only checks them.
@@ -17,30 +14,49 @@ gitlab-runnerctl converges dedicated rootless Podman GitLab Runner instances on 
 - Clear the marker only after the service runs as declared.
 - `reconcile`, `purge`, `remove`, `register`, `verify`, `prune-images` and `prune-volumes` change live host state. Get the user's go-ahead before you run them on a real host.
 
+## Secrets
+
+- Never read or print Runner tokens.
+- Keep them out of Git, command arguments, logs and error messages.
+- Keep them out of the progress output too.
+- Use synthetic values in tests and fixtures.
+- `tests/fixtures/` holds the synthetic instances.
+
 ## Git
 
 - Write commits in [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/) format.
+- Start the type, the scope and the description in lowercase. Keep the case of code identifiers and proper nouns.
 - For a non-trivial change, write a commit body that explains why.
 - Mark a breaking change with `!` and a `BREAKING CHANGE:` footer.
-- Author commits as the user alone, without `Co-Authored-By` or other co-author trailers.
+- Author commits as the user alone. Add no agent trailers or links, such as `Co-Authored-By` or a session URL.
 - Commit as the plan progresses.
 - Before you push, squash related commits into one commit to keep the history clean.
-- Push only after the user approves that push.
+- Push only after the user approves that push. A push is public and starts pipelines.
+
+## Releases
+
 - Version releases with [Semantic Versioning 2.0.0](https://semver.org/).
+- Name each release tag with the bare version, such as `1.2.3`. If the repo already uses a tag prefix, such as `v`, keep it.
 - `pyproject.toml` holds the only version literal.
 - Use `just release X.Y.Z` to set the version, prepend git-cliff notes, commit and tag locally.
 - Push the branch and its tag together with `git push --atomic`.
 - Never move a pushed tag. If the release workflow fails, fix it on `main` and run it again with `workflow_dispatch`.
+- `Publish Release` validates the tagged commit itself, because the branch and the tag arrive in one push.
 
 ## Tests
 
 - Add a test to the repo only when it guards behavior that no existing test covers.
-- The test must fail when that behavior breaks. Weigh this before you add each test.
+- The test must fail when that behavior breaks. Weigh this before you add each test. A test that cannot fail hides the break that it claims to guard.
 - Run throwaway tests freely to check your work.
 - Keep throwaway tests out of the repo unless they meet the bar above.
-- Validate with `nix flake check`. It runs the unit tests, ruff, pyright strict, statix, deadnix and nixfmt.
 - Never let a test reach a real native command.
 - `PLATFORMS` holds absolute executable paths, so stubs on `PATH` do not intercept them. Patch the collaborators in `runnerctl.operations` instead.
+
+## Validation
+
+- Load the `code-quality` skill before you change code.
+- Validate with `nix flake check`. It runs the unit tests, pyright, the module test, and the formatter and linter of each language.
+- Format the files with `nix fmt`. It also applies the safe lint fixes.
 - Flakes see tracked files only. Stage each new file with `git add` before a Nix command.
 
 ## CI
@@ -49,35 +65,54 @@ gitlab-runnerctl converges dedicated rootless Podman GitLab Runner instances on 
 - Identify that failure before you add or keep the check.
 - Apply the test rules to CI checks too.
 - Run the repo's entry points against real inputs or isolated fixtures.
-- Reject duplicate checks, source-text assertions, copied inventories and checks that only prove that a command or file exists.
+- Reject duplicate checks, source-text assertions, copied inventories and checks that only prove that a command or file exists. Such a check adds run time and catches no failure.
+- Propagate command failures.
+- Count a missing prerequisite or skipped required coverage as a failure. A skipped check otherwise reports success.
+- After you change these rules, audit the repo against them.
+- Validate changes locally. Then verify the required CI on the pushed commit. The CI environment differs from the local one.
+- Set a time limit for each job, such as `timeout-minutes` or `timeout`. A hung job otherwise holds a runner until the host limit.
+- Report each uncovered contract and each unavailable check.
 - Name CI files in kebab-case by purpose, such as `deploy-production.yml`.
 - Keep reserved host filenames, including `.gitlab-ci.yml`.
 - Name workflows in Title Case, such as `Deploy Production`.
 - Keep the repository name out of workflow names.
 - Name the workflow that validates the whole repository by its action alone, such as `Validate`.
 - Name job IDs in snake_case, such as `build_image`.
-- Start each GitHub step name with a verb, such as `Install Dependencies` or `Run Tests`.
 - Preserve proper nouns and code identifiers when applying case.
 - Prefer a specific purpose, such as `deploy-production.yml`, over a vague name, such as `production.yml`.
 - Omit redundant host or artifact words, as in `github-action-build.yml` and `build-workflow.yml`.
 - Name each workflow, job and step by its target and action.
-- Keep job display names unique within the repository.
+- Keep job display names unique within the repository. Required checks select a job by its name.
 - Update dispatch references, dependencies, release gates, required check contexts and badges together when renaming CI artifacts.
-- Propagate command failures.
-- Count a missing prerequisite or skipped required coverage as a failure.
-- After you change these rules, audit the repo against them.
-- Validate changes locally. Then verify the required CI on the pushed commit.
-- Report each uncovered contract and each unavailable check.
+- Start each release job with a check that the tagged commit is on the default branch. A tag can point at a commit that no branch pipeline checked.
+- Match release jobs to the tag format of the version, such as `/^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/`.
+- A tag pipeline uses the CI config of the tagged commit. Merge a CI change to the default branch before you tag.
+- Run the checks in a workflow on `pull_request` and on `push` to branches.
+- In a workflow with a `paths` filter, include each local action and each reusable workflow that the workflow uses. A change to one of them then starts the workflow.
+- Start each GitHub step name with a verb, such as `Install Dependencies` or `Run Tests`.
+- Run the release in a separate workflow on `push` of tags that match `v*`. GitHub tag filters are globs, such as `[0-9]+.[0-9]+.[0-9]+` and `[0-9]+.[0-9]+.[0-9]+-*`.
+- Check out release jobs with `fetch-depth: 0`, so that the ancestry check sees the default branch.
 
 ## Docs
 
 - Keep each doc concise and plain. Each sentence must carry information.
+- Write only standing rules in `AGENTS.md`. A standing rule changes how an agent does later, unrelated tasks.
+- Record a fact about one place or one failure at its source: a code comment, a test, a commit body, an ADR or an issue.
+- Generate a reference for options, commands and an API from the code. Write Markdown by hand only for content that no declaration holds. A hand-copied table goes stale.
+- Give the reason of a rule in the same list item, when an agent cannot derive it. The reason decides the cases that the rule does not name.
 - Write English docs in US English, to the [ASD-STE100](https://www.asd-ste100.org/) writing rules:
   - Give one instruction in each sentence.
   - Write instructions in the imperative and in the active voice.
   - Use one word for one meaning, and one meaning for one word.
   - An instruction has 20 words or fewer. A description has 25 words or fewer.
-- Review each sentence over these limits. Split it if it holds more than one instruction or fact. A list of items can stay in one sentence. Make a bullet list from more than five items.
+- Review each sentence over these limits. Split it if it holds more than one instruction or fact.
+- Use a numbered list for three or more instructions in a fixed order, also across sentences.
+- Write a set of full-sentence items, or of more than five items, as a bullet list. Otherwise, the set can stay in one sentence, even when the sentence is over the limits.
 - Write a non-English doc in two passes:
   1. Write an English draft to these rules.
-  2. Translate the draft. Keep its sentence boundaries and one term for each concept. Keep commands, paths and code unchanged. Use the natural word order of the target language.
+  2. Translate the draft:
+     1. Keep its sentence boundaries and one term for each concept.
+     2. Keep commands, paths and code unchanged.
+     3. Use the natural word order of the target language.
+- Read the guide of a feature in `docs/` before you change that feature.
+- Read [docs/assets/demo/README.md](docs/assets/demo/README.md) before you change or record the demo.
