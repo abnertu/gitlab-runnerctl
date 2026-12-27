@@ -53,6 +53,7 @@ def redacted(value: str | bytes | None) -> str:
     }
     for token in sorted(filter(None, tokens), key=len, reverse=True):
         text = text.replace(token, "<redacted>")
+
     return _URI_CREDENTIALS.sub(r"\1<redacted>@", _GITLAB_TOKEN.sub("<redacted>", text))
 
 

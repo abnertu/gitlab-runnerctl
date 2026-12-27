@@ -68,6 +68,7 @@ def _store(instance: dict[str, Any], platform: dict[str, str]):
 def _job_runs(instance: dict[str, Any], podman: Any) -> bool:
     """Whether a container other than the manager runs in the store."""
     manager = instance["runner"]["serviceName"]
+
     return any(manager not in (c.get("Names") or []) for c in podman("ps", "--format", "json"))
 
 
@@ -100,12 +101,15 @@ def prune_images(instance: dict[str, Any], platform: dict[str, str]) -> str:
             or any(helper.fullmatch(name) for name in names)
         ):
             continue
+
         undeclared.add(image["Id"])
         if not image.get("Containers") and image["Id"] not in parents:
             _remove(entry, platform, image["Id"], names)
+
     # Podman also deletes a parent that a removal leaves dangling; count every ID that is gone.
     remaining = {image["Id"] for image in podman("images", "--all", "--format", "json")}
     removed = len(undeclared - remaining)
+
     return f"pruned {removed} images" if removed else "unchanged"
 
 
@@ -118,6 +122,7 @@ def _helper_pattern(manager_image: str) -> re.Pattern[str]:
     match = MANAGER_VERSION.search(manager_image)
     if match is None:
         raise RunnerError(f"manager image has no version tag: {manager_image}")
+
     return re.compile(re.escape(HELPER_REPOSITORY) + r":[A-Za-z0-9._-]*-v" + re.escape(match[1]))
 
 
@@ -130,6 +135,7 @@ def _image_id(entry: pwd.struct_passwd, platform: dict[str, str], reference: str
         capture=True,
         check=False,
     )
+
     return result.stdout.strip() or None if result.returncode == 0 else None
 
 
@@ -182,8 +188,10 @@ def prune_volumes(
     for names in idle:
         for name in names:
             _remove_volume(entry, platform, name)
+
     remaining = {volume["Name"] for volume in podman("volume", "ls", "--format", "json")}
     removed = sum(name not in remaining for names in idle for name in names)
+
     return f"pruned {removed} volumes" if removed else "unchanged"
 
 
@@ -225,11 +233,14 @@ def _idle(
     if result.stdout.strip():
         # A newer entry proves a use, even if another entry was unreadable.
         return False
+
     if result.returncode == 0:
         return True
+
     names = {volume["Name"] for volume in volumes}
     if names - {volume["Name"] for volume in podman("volume", "ls", "--format", "json")}:
         return False
+
     raise RunnerError(f"cannot read the cache volumes of {key}")
 
 

@@ -30,26 +30,34 @@ def inspect_account(instance: dict[str, Any]) -> pwd.struct_passwd | None:
             owner = pwd.getpwuid(account["uid"])
         except KeyError:
             owner = None
+
         if owner is not None:
             raise RunnerError(f"UID {account['uid']} is already owned by {owner.pw_name}") from None
+
         try:
             grp.getgrnam(account["user"])
         except KeyError:
             return None
+
         raise RunnerError(
             f"group already exists without its Runner account: {account['user']}"
         ) from None
+
     _check_account_identity(account, entry)
+
     return entry
 
 
 def _check_account_identity(account: dict[str, Any], entry: pwd.struct_passwd) -> None:
     if entry.pw_uid != account["uid"]:
         raise RunnerError(f"{account['user']} already exists with a different UID")
+
     if entry.pw_dir != account["home"]:
         raise RunnerError(f"{account['user']} already exists with a different home")
+
     if grp.getgrgid(entry.pw_gid).gr_name != account["user"]:
         raise RunnerError(f"{account['user']} must use its dedicated primary group")
+
     if set(os.getgrouplist(entry.pw_name, entry.pw_gid)) - {entry.pw_gid}:
         raise RunnerError(f"{account['user']} must not have supplementary host roles")
 
@@ -83,11 +91,14 @@ def directory_change(path: Path, uid: int, gid: int | None, mode: int | None) ->
     info = path_info(path)
     if info is None:
         return Change("+", f"prepare directory {path}")
+
     if not stat.S_ISDIR(info.st_mode):
         raise RunnerError(f"managed Runner directory has an unsafe type: {path}")
+
     require_owner(path, info, uid)
     if not matches_metadata(info, gid, mode):
         return Change("~", f"reconcile directory metadata {path}")
+
     return Change("=", f"directory metadata matches {path}")
 
 
@@ -117,7 +128,9 @@ def file_info(path: Path, uid: int) -> os.stat_result | None:
     if info is not None:
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise RunnerError(f"managed Runner file has an unsafe type or hard links: {path}")
+
         require_owner(path, info, uid)
+
     return info
 
 
@@ -153,10 +166,13 @@ def _public_file(path: Path, uid: int, gid: int | None, mode: int, expected: str
             "=" if expected is None else "+",
             f"public policy {'absent' if expected is None else 'needed'} {path}",
         )
+
     if expected is None:
         return Change("~", f"remove managed public policy {path}")
+
     if read_public_text(path, uid) != expected or not matches_metadata(info, gid, mode):
         return Change("~", f"reconcile public policy {path}")
+
     return Change("=", f"public policy matches {path}")
 
 
@@ -164,8 +180,10 @@ def _runtime_config(path: Path, uid: int, gid: int | None) -> Change:
     info = file_info(path, uid)
     if info is None:
         return Change("+", f"prepare runtime configuration {path}; registration is independent")
+
     if not matches_metadata(info, gid, 0o600):
         return Change("~", f"reconcile configuration metadata {path}; contents are unobserved")
+
     return Change(
         "-",
         f"configuration metadata matches {path}; policy and registration contents are unobserved",
@@ -176,8 +194,10 @@ def _pending(path: Path, uid: int, gid: int | None) -> Change | None:
     info = file_info(path, uid)
     if info is None:
         return None
+
     if not matches_metadata(info, gid, 0o600) or read_public_text(path, uid) != "pending\n":
         raise RunnerError(f"invalid Runner pending marker: {path}")
+
     return Change("~", f"resume pending operation {path}")
 
 
@@ -216,6 +236,7 @@ def public_policy(
             certificate = Path(source).read_text(encoding="utf-8")
         except (OSError, UnicodeError):
             raise RunnerError(f"cannot read declared public CA certificate: {source}") from None
+
     return {
         "template": PublicPolicy(
             config / "registration-template.toml",
@@ -259,6 +280,7 @@ def retirement_digest(instance: dict[str, Any], policies: dict[str, PublicPolicy
             name: [str(p.path), p.uid, p.gid, p.mode, p.content] for name, p in policies.items()
         },
     }
+
     return hashlib.sha256(json.dumps(document, sort_keys=True).encode()).hexdigest()
 
 
@@ -269,14 +291,18 @@ def retirement_intent(
     info = file_info(path, uid)
     if info is None:
         return None
+
     if not matches_metadata(info, gid, 0o600):
         raise RunnerError(f"invalid Runner retirement marker metadata: {path}")
+
     try:
         parsed: object = json.loads(read_public_text(path, uid))
     except ValueError:
         raise RunnerError(f"invalid Runner retirement marker: {path}") from None
+
     if not isinstance(parsed, dict):
         raise RunnerError(f"invalid Runner retirement marker: {path}")
+
     value = cast("dict[str, Any]", parsed)
     if (
         set(value) != {"version", "phase", "policy_digest", "trust"}
@@ -288,8 +314,10 @@ def retirement_intent(
         or type(value.get("trust")) is not bool
     ):
         raise RunnerError(f"invalid Runner retirement marker: {path}")
+
     if value["policy_digest"] != digest:
         raise RunnerError("unfinished Runner retirement requires its original declaration")
+
     return cast("RetirementIntent", value)
 
 
@@ -370,6 +398,7 @@ def inspect_policy(
     home_state = directory_change(home, uid, gid, None)
     if entry is not None and home_state.kind == "+":
         raise RunnerError(f"declared Runner account home is missing: {home}")
+
     changes = [
         Change("+" if entry is None else "=", f"account identity {account['user']}"),
         home_state,
@@ -384,11 +413,13 @@ def inspect_policy(
                 "=" if matches else "~", f"subordinate allocation for {account['user']} in {path}"
             )
         )
+
     root = home / "gitlab-runner"
     config = root / "config"
     unit_dir = home / ".config/systemd/user"
     for directory in (root, config, root / "cache", home / ".config", unit_dir.parent, unit_dir):
         changes.append(directory_change(directory, uid, gid, 0o700))
+
     policies = public_policy(instance, platform, home, gid)
     changes.extend(_policy_change(policies[name]) for name in ("template", "unit"))
     changes.append(_runtime_config(config / "config.toml", uid, gid))
@@ -399,15 +430,19 @@ def inspect_policy(
     if retiring is not None:
         if not retirement_allowed:
             raise RunnerError("finish pending Runner retirement before reconciliation")
+
         changes.append(Change("~", f"resume pending retirement {config / '.purge.pending'}"))
+
     for name in (".reconcile.pending", ".trust.pending"):
         pending = _pending(config / name, uid, gid)
         if pending is not None:
             changes.append(pending)
+
     changes.append(
         Change(
             "-",
             "runtime checks deferred to reconciliation: password lock, executables, network, GitLab health, services, images and containers",
         )
     )
+
     return changes

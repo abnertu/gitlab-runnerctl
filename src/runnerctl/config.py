@@ -129,9 +129,11 @@ def detect_platform(os_release: Path = Path("/etc/os-release")) -> str:
         )
     except OSError:
         raise RunnerError("cannot detect the host platform; pass --platform") from None
+
     platform = fields.get("ID", "").strip('"')
     if platform not in PLATFORMS:
         raise RunnerError(f"unsupported host platform: {platform or 'unknown'}")
+
     return platform
 
 
@@ -157,10 +159,12 @@ def _check_schema(document: dict[str, Any], schema: dict[str, Any], context: str
     for key, value in document.items():
         if key not in schema:
             raise RunnerError(f"{context} has unknown key: {key}")
+
         expected = schema[key]
         if isinstance(expected, dict):
             if not isinstance(value, dict):
                 raise RunnerError(f"{context}.{key} must be a table")
+
             _check_schema(
                 cast("dict[str, Any]", value), cast("dict[str, Any]", expected), f"{context}.{key}"
             )
@@ -177,6 +181,7 @@ def _merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
             merged[key] = {**merged[key], **value}
         else:
             merged[key] = value
+
     return merged
 
 
@@ -187,6 +192,7 @@ def _read_checked(path: Path) -> dict[str, Any]:
     if "ca_certificate" in gitlab:
         # A relative certificate path belongs to the file that declares it.
         gitlab["ca_certificate"] = str(path.parent / gitlab["ca_certificate"])
+
     return document
 
 
@@ -201,19 +207,25 @@ def load_document(path: Path) -> dict[str, Any]:
         base = _read_checked(base_path)
         if "extends" in base:
             raise RunnerError(f"{base_path.name} is a base and cannot extend another file")
+
         merged = _merge(base, document)
+
     for key, fields in REQUIRED.items():
         if key not in merged:
             raise RunnerError(f"{path.name} is missing required key: {key}")
+
         for field in fields or ():
             if field not in merged[key]:
                 raise RunnerError(f"{path.name} is missing required key: {key}.{field}")
+
     declared = [key for key in IDENTITY_KEYS if key in merged]
     if len(declared) == 1:
         missing = next(key for key in IDENTITY_KEYS if key not in declared)
         raise RunnerError(f"{path.name} is missing required key: {missing}")
+
     if merged["provider"] not in PROVIDERS:
         raise RunnerError(f"{path.name} uses unsupported provider: {merged['provider']}")
+
     return merged
 
 
@@ -223,6 +235,7 @@ def normalize(name: str, document: dict[str, Any]) -> dict[str, Any]:
         raise RunnerError(
             f"invalid instance name {name}: use [a-z][a-z0-9-] and at most 18 characters"
         )
+
     user = f"gitlab-runner-{name}"
     start = document.get("subordinate_id_start")
     ids = None if start is None else {"start": start, "count": SUBORDINATE_ID_COUNT}
@@ -264,6 +277,7 @@ def normalize(name: str, document: dict[str, Any]) -> dict[str, Any]:
         "validation": {"image": VALIDATION_IMAGE},
     }
     instance["artifacts"] = render_artifacts(instance)
+
     return instance
 
 
@@ -274,7 +288,10 @@ def load_instances(paths: list[Path]) -> dict[str, dict[str, Any]]:
         name = path.stem
         if path.suffix != ".toml":
             raise RunnerError(f"{path} must be a .toml instance file")
+
         if name in instances:
             raise RunnerError(f"instance {name} is declared by more than one file")
+
         instances[name] = normalize(name, load_document(path))
+
     return instances

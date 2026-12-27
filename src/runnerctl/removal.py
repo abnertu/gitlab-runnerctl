@@ -58,6 +58,7 @@ def signal_process(pid: int, sig: int, matches: Matcher) -> None:
         descriptor = os.pidfd_open(pid)
     except ProcessLookupError:
         return
+
     try:
         if matches(pid):
             signal.pidfd_send_signal(descriptor, sig)
@@ -111,6 +112,7 @@ class _Observation:
                 or self.registry
                 or self.blockers
             )
+
         return bool(
             self.entry is not None
             or self.group is not None
@@ -132,11 +134,15 @@ def _account(account: dict[str, Any]) -> pwd.struct_passwd | None:
             owner = pwd.getpwuid(uid)
         except KeyError:
             return None
+
         raise RunnerError(f"UID {uid} is owned by {owner.pw_name}") from None
+
     if entry.pw_uid != uid:
         raise RunnerError(f"{user} exists with a different UID")
+
     if entry.pw_dir != account["home"]:
         raise RunnerError(f"{user} exists with a different home")
+
     return entry
 
 
@@ -145,13 +151,17 @@ def _group(user: str, uid: int, entry: pwd.struct_passwd | None) -> int | None:
         group = grp.getgrnam(user)
     except KeyError:
         return None
+
     advice = f"inspect group {user} and run groupdel by hand"
     if group.gr_mem:
         raise RunnerError(f"group {user} has members; {advice}")
+
     if any(e.pw_gid == group.gr_gid and e.pw_name != user for e in pwd.getpwall()):
         raise RunnerError(f"group {user} is the primary group of another account; {advice}")
+
     if group.gr_gid != (entry.pw_gid if entry is not None else uid):
         raise RunnerError(f"group {user} is not the Runner account's own group; {advice}")
+
     return group.gr_gid
 
 
@@ -159,9 +169,12 @@ def _home(home: Path, uid: int) -> bool:
     info = inspection.path_info(home)
     if info is None:
         return False
+
     if not stat.S_ISDIR(info.st_mode):
         raise RunnerError(f"Runner home has an unsafe type: {home}")
+
     inspection.require_owner(home, info, uid)
+
     return True
 
 
@@ -172,10 +185,12 @@ def _mounted(paths: HostPaths, home: Path) -> None:
             lines = file.read().splitlines()
     except OSError:
         raise RunnerError("cannot read the mount table") from None
+
     for line in lines:
         fields = line.split()
         if len(fields) < 5:
             continue
+
         point = Path(re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), fields[4]))
         if point == home or home in point.parents:
             raise RunnerError(f"refuse removal with a mount under the Runner home: {point}")
@@ -190,9 +205,12 @@ def _allocations(account: dict[str, Any], paths: HostPaths) -> dict[Path, dict[s
         allocation = subordinate_allocation(path, user, aliases=aliases)
         if allocation is None:
             continue
+
         if not inspect_subordinate_range(path, user, account[key], aliases=aliases):
             raise RunnerError(f"refuse drifted Runner subordinate allocation: {path}")
+
         found[path] = allocation
+
     return found
 
 
@@ -213,10 +231,12 @@ def _registration(
 ) -> tuple[Literal["present", "absent", "invalid"], dict[str, str]]:
     if inspection.file_info(config, uid) is None:
         return "absent", {}
+
     try:
         metadata = operations.registration_metadata(config)
     except RunnerError:
         return "invalid", {}
+
     return ("present", metadata) if metadata else ("absent", {})
 
 
@@ -270,6 +290,7 @@ def _observe(instance: dict[str, Any], platform: dict[str, str], paths: HostPath
     )
     if host:
         observed.running = bool(_scan(observed, _matcher(observed)))
+
     return observed
 
 
@@ -278,6 +299,7 @@ def _require(observed: _Observation, *, keep_gitlab: bool) -> None:
     delete = observed.registration == "present" and not keep_gitlab
     if observed.registration == "invalid" and not keep_gitlab:
         raise RunnerError(f"dedicated Runner registration is invalid; {KEEP_ADVICE}")
+
     source = observed.instance["gitlab"].get("caCertificate")
     if delete and source:
         try:
@@ -285,6 +307,7 @@ def _require(observed: _Observation, *, keep_gitlab: bool) -> None:
                 file.read(1)
         except OSError:
             raise RunnerError(f"cannot read declared public CA certificate: {source}") from None
+
     needed = {
         "loginctl": observed.entry is not None,
         "systemctl": observed.entry is not None,
@@ -304,9 +327,11 @@ def _process_items(observed: _Observation) -> list[str]:
     allocation = observed.allocations.get(observed.paths.subuid)
     if allocation is not None:
         scope += f" and its sub-UID range {allocation['start']}:{allocation['count']}"
+
     kill = f"kill every process of {scope}, including running containers"
     if observed.entry is not None:
         return [f"stop the user manager and {kill}"]
+
     # A retry after the account is gone still ends the leftover processes.
     return [kill] if _scan(observed, _matcher(observed)) else []
 
@@ -318,25 +343,33 @@ def _items(observed: _Observation, *, keep_gitlab: bool) -> list[str]:
     elif observed.gitlab:
         items.append(f"delete GitLab runner {observed.metadata.get('id', '(ID unknown)')}")
         items.append(f"delete config {observed.config}")
+
     items.extend(f"remove CA copy {path}" for path in observed.copies)
     for withdrawal in observed.registry:
         items.extend(withdrawal.items())
+
     items.extend(f"keep {blocker}" for blocker in observed.blockers)
     if observed.trust:
         items.append("refresh host trust")
+
     if not observed.host:
         items.extend(
             f"remove sub-ID allocation {path} {value['start']}:{value['count']}"
             for path, value in observed.allocations.items()
         )
+
     if observed.linger is not None:
         items.append(f"remove linger {observed.linger}")
+
     if observed.entry is not None and not observed.host:
         items.append(f"delete account {observed.user}")
+
     if observed.group is not None:
         items.append(f"delete group {observed.user}")
+
     if observed.home_present:
         items.append(f"delete home {observed.home}")
+
     return items
 
 
@@ -346,6 +379,7 @@ def _status(path: Path) -> dict[str, str]:
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         name, _, value = line.partition(":")
         fields[name] = value.strip()
+
     return fields
 
 
@@ -365,16 +399,20 @@ def _zombie_parent(proc_root: Path, pid: int) -> int | None:
         fields = _status(base / "status")
         if not fields.get("State", "").startswith("Z"):
             return None
+
         tasks = os.listdir(base / "task")
     except _VANISHED:
         return None
+
     for task in tasks:
         try:
             if not _status(base / "task" / task / "status").get("State", "").startswith("Z"):
                 return None
         except _VANISHED:
             continue
+
     parent = fields.get("PPid", "")
+
     return int(parent) if parent.isdigit() else None
 
 
@@ -388,6 +426,7 @@ def _raise_remaining(observed: _Observation, pids: list[int], what: str) -> None
     pids = [pid for pid in pids if matches(pid)]
     if not pids:
         return
+
     message = f"{len(pids)} processes of {observed.user} {what}"
     zombies = [
         f"{pid} (parent {parent})"
@@ -396,6 +435,7 @@ def _raise_remaining(observed: _Observation, pids: list[int], what: str) -> None
     ]
     if zombies:
         message += f"; zombies {', '.join(zombies)} wait for their parents to reap them"
+
     raise RunnerError(message)
 
 
@@ -405,15 +445,18 @@ def _process_matches(proc_root: Path, pid: int, wanted: Matcher) -> bool:
     try:
         if _status_matches(base / "status", wanted):
             return True
+
         tasks = sorted(os.listdir(base / "task"))
     except _VANISHED:
         return False
+
     for task in tasks:
         try:
             if _status_matches(base / "task" / task / "status", wanted):
                 return True
         except _VANISHED:
             continue
+
     return False
 
 
@@ -434,6 +477,7 @@ def _scan(observed: _Observation, matches: Matcher) -> list[int]:
         entries = os.listdir(observed.paths.proc_root)
     except OSError:
         raise RunnerError("cannot read the process table") from None
+
     return [int(entry) for entry in entries if entry.isdigit() and matches(int(entry))]
 
 
@@ -444,15 +488,19 @@ def _terminate(
     pending = _scan(observed, matches)
     for pid in pending:
         signaller(pid, signal.SIGTERM, matches)
+
     for poll in range(POLLS):
         if poll:
             pause(1)
+
         pending = _scan(observed, matches)
         if not pending:
             return
+
         if poll >= POLLS // 2:
             for pid in pending:
                 signaller(pid, signal.SIGKILL, matches)
+
     _raise_remaining(observed, pending, "did not exit")
 
 
@@ -460,6 +508,7 @@ def _stop(observed: _Observation, pause: Callable[[float], None], signaller: Sig
     platform, user = observed.platform, observed.user
     if not observed.host:
         operations.run([platform["loginctl"], "disable-linger", user], public=True)
+
     operations.run([platform["systemctl"], "stop", f"user@{observed.uid}.service"], public=True)
     # A user without sessions is not an error.
     operations.run([platform["loginctl"], "terminate-user", user], check=False)
@@ -488,16 +537,19 @@ def _delete_runner(observed: _Observation) -> None:
     ]
     if gitlab.get("caCertificate"):
         argv.extend(["--cacert", gitlab["caCertificate"]])
+
     argv.append(gitlab["url"].rstrip("/") + "/api/v4/runners")
     result = operations.run(argv, input=observed.metadata["token"], capture=True, check=False)
     if result.returncode != 0:
         raise RunnerError(
             f"GitLab runner deletion failed with curl exit code {result.returncode}; {KEEP_ADVICE}"
         )
+
     code = (result.stdout or "").strip()
     if code != "204":
         shown = code if re.fullmatch(r"[0-9]{3}", code) else "unknown"
         raise RunnerError(f"GitLab runner deletion failed with HTTP status {shown}; {KEEP_ADVICE}")
+
     # The runner is gone, so a retry must not send its token again.
     remove_managed_file(observed.config)
 
@@ -506,10 +558,13 @@ def _remove_trust(observed: _Observation) -> None:
     marker = _mark_trust(observed) if observed.copies else None
     for path in observed.copies:
         remove_managed_file(path)
+
     if observed.trust:
         operations.run([observed.platform["trust"], "extract-compat"], public=True)
+
     if marker is not None:
         remove_managed_file(marker)
+
     # After the refresh, so a failed rmdir never leaves trust stale.
     operations.withdraw_registry_directory(
         _registry_copy(observed.instance, observed.platform).parent
@@ -526,8 +581,10 @@ def _mark_trust(observed: _Observation) -> Path | None:
     info = inspection.path_info(directory)
     if info is None or not stat.S_ISDIR(info.st_mode) or info.st_uid != observed.uid:
         return None
+
     marker = directory / ".trust.pending"
     atomic_write(marker, "pending\n", mode=0o600, uid=info.st_uid, gid=info.st_gid)
+
     return marker
 
 
@@ -536,6 +593,7 @@ def _remove_allocations(observed: _Observation) -> None:
     _raise_remaining(observed, _scan(observed, _matcher(observed)), "are still running")
     if observed.host:
         return
+
     account = observed.instance["account"]
     for attribute, key in _SUBORDINATE:
         path: Path = getattr(observed.paths, attribute)
@@ -551,16 +609,21 @@ def _remove_identity(observed: _Observation) -> None:
         argv = [platform["userdel"], "--remove", user]
         if not observed.home_present:
             argv.remove("--remove")
+
         operations.run(argv, public=True)
+
     if not observed.host:
         remove_managed_file(observed.paths.linger / user)
+
     if observed.group is not None:
         try:
             group = grp.getgrnam(user)
         except KeyError:
             group = None
+
         if group is not None and group.gr_gid == observed.group:
             operations.run([platform["groupdel"], user], public=True)
+
     if _home(observed.home, observed.uid):
         _mounted(observed.paths, observed.home)
         operations.run(
@@ -608,20 +671,27 @@ def remove(
     observed = _observe(instance, platform, paths)
     if not observed.left:
         return "unchanged"
+
     _require(observed, keep_gitlab=keep_gitlab)
     if not yes:
         for item in _items(observed, keep_gitlab=keep_gitlab):
             print(f"- {item}")
+
         print(f"rerun with --yes to remove {name}", file=sys.stderr)
+
         return "preview"
+
     if observed.entry is not None:
         _stop(observed, pause, signaller)
     else:
         _terminate(observed, pause, signaller)
+
     if observed.registration == "present" and not keep_gitlab:
         _delete_runner(observed)
+
     _remove_trust(observed)
     _remove_allocations(observed)
     _remove_identity(observed)
     _verify(observed)
+
     return "removed"

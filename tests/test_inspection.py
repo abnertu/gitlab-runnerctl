@@ -117,7 +117,9 @@ class InspectionCliTests(unittest.TestCase):
             # Unprivileged tests simulate root-owned system files.
             fields = list(info)
             fields[4] = 0
+
             return os.stat_result(fields)
+
         return info
 
     def lock(self):
@@ -128,6 +130,7 @@ class InspectionCliTests(unittest.TestCase):
         self.assertEqual(user, self.user)
         if not self.present:
             raise KeyError(user)
+
         return self.entry
 
     def owned(self, path, body=None, mode=0o700):
@@ -136,6 +139,7 @@ class InspectionCliTests(unittest.TestCase):
             path.mkdir(exist_ok=True)
         else:
             path.write_bytes(body)
+
         path.chmod(mode)
         if os.getuid() == 0:
             os.chown(path, self.uid, self.gid)
@@ -153,9 +157,11 @@ class InspectionCliTests(unittest.TestCase):
         ]
         for path in directories:
             self.owned(path)
+
         for path, key in ((self.paths.subuid, "subUid"), (self.paths.subgid, "subGid")):
             value = self.instance["account"][key]
             path.write_text(f"{self.user}:{value['start']}:{value['count']}\n")
+
         self.owned(
             self.private.parent / "registration-template.toml",
             render_registration_template(self.instance).encode(),
@@ -190,6 +196,7 @@ class InspectionCliTests(unittest.TestCase):
                 info.st_mtime_ns,
                 body,
             )
+
         return result
 
     def guarded_open(self, original):
@@ -205,8 +212,10 @@ class InspectionCliTests(unittest.TestCase):
                         if parent is not None
                         else Path.cwd()
                     ) / target
+
             if target == self.private:
                 raise AssertionError("registration contents must never be opened during preview")
+
             return original(path, *args, **kwargs)
 
         return open_public
@@ -216,9 +225,11 @@ class InspectionCliTests(unittest.TestCase):
         args = ["runnerctl", "--platform", "arch", "-c", str(self.input)]
         for path in additional:
             args.extend(["-c", str(path)])
+
         args.extend([command] if command == "validate" else [command, "frontend"])
         if command == "plan" and json_output:
             args.append("--json")
+
         stdout, stderr = StringIO(), StringIO()
         with (
             mock.patch.object(sys, "argv", args),
@@ -231,8 +242,10 @@ class InspectionCliTests(unittest.TestCase):
             self.assertRaises(SystemExit) as exited,
         ):
             cli.main_cli()
+
         self.assertEqual(exited.exception.code, expected, stderr.getvalue())
         self.assertNotIn(self.private_marker.decode(), stdout.getvalue() + stderr.getvalue())
+
         return stdout.getvalue(), stderr.getvalue()
 
     def test_terminal_colors_preserve_plain_text_and_json_protocols(self):
@@ -248,6 +261,7 @@ class InspectionCliTests(unittest.TestCase):
                         with mock.patch.dict(os.environ, disabled):
                             output, _ = self.invoke(command, json_output=False, tty=True)
                             self.assertEqual(output, plain)
+
             output, _ = self.invoke("plan", tty=True)
             self.assertTrue(json.loads(output))
             self.assertNotIn("\033", output)
@@ -260,6 +274,7 @@ class InspectionCliTests(unittest.TestCase):
             with self.subTest(command=command):
                 _, error = self.invoke(command, expected=1)
                 self.assertIn("needs uid and subordinate_id_start on arch", error)
+
         self.assertEqual(self.snapshot(), before)
         self.account_lookup.assert_not_called()
         self.native.assert_not_called()
@@ -296,6 +311,7 @@ class InspectionCliTests(unittest.TestCase):
                 _, error = self.invoke(command, expected=1)
                 self.assertIn(self.user, error)
                 self.assertIn("services.gitlab-runnerctl.instances", error)
+
         output, _ = self.invoke("status")
         self.assertIn("account=missing", output)
         self.assertEqual(self.snapshot(), before)
@@ -315,12 +331,14 @@ class InspectionCliTests(unittest.TestCase):
             mock.patch.object(operations, "inspect_manager", return_value="absent"),
         ):
             output, _ = self.invoke("status")
+
         self.assertIn("account=present, subids=drifted", output)
 
     def host_snapshot(self):
         """The fake host without the instance file that a test rewrites."""
         snapshot = self.snapshot()
         del snapshot[self.input.name]
+
         return snapshot
 
     def test_nixos_status_reports_an_unusable_host_range_as_drift(self):
@@ -341,6 +359,7 @@ class InspectionCliTests(unittest.TestCase):
                     mock.patch.object(operations, "inspect_manager", return_value="absent"),
                 ):
                     output, _ = self.invoke("status")
+
                 self.assertIn("account=present, subids=drifted", output)
                 self.invoke("plan", expected=1)
 
@@ -357,6 +376,7 @@ class InspectionCliTests(unittest.TestCase):
             with self.subTest(command=command):
                 _, error = self.invoke(command, expected=1)
                 self.assertIn("ca_certificate", error)
+
         (self.root / "ca.crt").unlink()
         self.input.write_text(declaration)
         self.assertEqual(self.host_snapshot(), before)
@@ -417,6 +437,7 @@ class InspectionCliTests(unittest.TestCase):
         for name in names:
             (directory / name).write_text("fixture content\n")
             self.root_owned.add(directory / name)
+
         return directory
 
     def planned(self):
@@ -456,10 +477,12 @@ class InspectionCliTests(unittest.TestCase):
             result = info(path)
             if path == directory and result is not None:
                 shutil.rmtree(directory)
+
             return result
 
         with mock.patch.object(inspection, "path_info", side_effect=remove_after_inspection):
             changes = self.planned()
+
         self.assertFalse(any("registry certificate directory" in c["text"] for c in changes))
 
     def declare_ca(self):
@@ -626,6 +649,7 @@ class InspectionCliTests(unittest.TestCase):
             before = self.snapshot()
             for command in ("preflight", "plan"):
                 self.invoke(command, expected=1)
+
             self.assertEqual(self.snapshot(), before)
             path.write_bytes(original)
 
@@ -647,13 +671,16 @@ class InspectionCliTests(unittest.TestCase):
             if path == self.unit and info is not None:
                 fields = list(info)
                 fields[4] = self.uid + 1
+
                 return os.stat_result(fields)
+
             return info
 
         before = self.snapshot()
         with mock.patch.object(inspection, "path_info", side_effect=foreign_owner):
             self.invoke("preflight", expected=1)
             self.invoke("plan", expected=1)
+
         self.assertEqual(self.snapshot(), before)
         self.native.assert_not_called()
 
@@ -667,7 +694,9 @@ class InspectionCliTests(unittest.TestCase):
                 if path == target and info is not None:
                     fields = list(info)
                     fields[4] = self.uid
+
                     return os.stat_result(fields)
+
                 return info
 
             self.lock_path.touch(mode=0o600)
@@ -675,6 +704,7 @@ class InspectionCliTests(unittest.TestCase):
             with mock.patch.object(inspection, "path_info", side_effect=foreign_owner):
                 for command in ("preflight", "plan", "reconcile"):
                     self.invoke(command, expected=1)
+
             self.assertEqual(self.snapshot(), before)
             self.native.assert_not_called()
 

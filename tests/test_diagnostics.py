@@ -36,6 +36,7 @@ class DiagnosticCliTests(unittest.TestCase):
         arguments = ["runnerctl", "--platform", "arch", "-c", str(FIXTURE)]
         if verbose:
             arguments.append("--verbose")
+
         arguments += [command, "frontend", *extra]
         stdout, stderr = StringIO(), StringIO()
         with (
@@ -45,6 +46,7 @@ class DiagnosticCliTests(unittest.TestCase):
             self.assertRaises(SystemExit) as exited,
         ):
             cli.main_cli()
+
         return exited.exception.code, stdout.getvalue(), stderr.getvalue()
 
     def prerequisites(self, failure=None, code=0):
@@ -54,12 +56,16 @@ class DiagnosticCliTests(unittest.TestCase):
             self.assertTrue(kwargs["capture_output"])
             if argv[0] == self.platform["ip"]:
                 return subprocess.CompletedProcess(argv, 0, '[{"flags":["UP"]}]', "")
+
             if argv[0] == self.platform["aardvarkDns"]:
                 return subprocess.CompletedProcess(argv, 0, "aardvark-dns 1.11.0", "")
+
             if argv[0] != self.platform["curl"]:
                 self.fail("unexpected native command")
+
             if failure is not None:
                 raise failure
+
             return subprocess.CompletedProcess(argv, code, "public output", "public error")
 
         self.native.side_effect = native
@@ -76,6 +82,7 @@ class DiagnosticCliTests(unittest.TestCase):
                 result.stdout = (
                     "" if output and argv[output] == "/dev/null" else "private-response-body"
                 )
+
             return result
 
         self.native.side_effect = native
@@ -98,6 +105,7 @@ class DiagnosticCliTests(unittest.TestCase):
                     if argv[0] == self.platform["curl"]:
                         result.stdout = f"public output {token} glrt-fixture-pattern"
                         result.stderr = "public error glrtr-other-pattern"
+
                     return result
 
                 self.native.side_effect = native
@@ -107,8 +115,10 @@ class DiagnosticCliTests(unittest.TestCase):
                 self.assertEqual(stdout, "")
                 for text in ("stdout:", "stderr:", "public output", "public error", "<redacted>"):
                     self.assertIn(text, stderr)
+
                 for secret in (token, "glrt-fixture-pattern", "glrtr-other-pattern"):
                     self.assertNotIn(secret, stderr)
+
                 self.assertNotIn(self.platform["curl"], stderr)
 
     def test_curl_proxy_and_uri_credentials_are_redacted_in_both_modes(self):
@@ -121,6 +131,7 @@ class DiagnosticCliTests(unittest.TestCase):
             result = native(argv, **kwargs)
             if argv[0] == self.platform["curl"]:
                 result.stderr = f"Unsupported proxy syntax in '{original}'; request {uri}"
+
             return result
 
         self.native.side_effect = proxy_failure
@@ -239,12 +250,14 @@ class DiagnosticCliTests(unittest.TestCase):
             self.assertEqual(json.loads(stdout), [])
             self.prerequisites()
             self.assertEqual(self.invoke(verbose=True)[0], 0)
+
         self.assertTrue(rendered.call_args.kwargs["verbose"])
 
     def prepare_verification(self):
         entry = pwd.struct_passwd(("fixture", "x", 1001, 1001, "", "/fixture", "/bin/bash"))
         for name in ("required_interface_is_up", "verify_rootless_podman", "verify_aardvark"):
             self.stack.enter_context(mock.patch.object(operations, name))
+
         self.stack.enter_context(mock.patch.object(operations.pwd, "getpwnam", return_value=entry))
         self.stack.enter_context(mock.patch.object(Path, "exists", return_value=True))
         self.stack.enter_context(mock.patch.object(Path, "stat"))
@@ -268,12 +281,15 @@ class DiagnosticCliTests(unittest.TestCase):
                     def native(argv, lint=lint, **_kwargs):
                         if self.platform["systemctl"] in argv:
                             return subprocess.CompletedProcess(argv, 0, "active", "")
+
                         self.assertIn("exec", argv)
                         if argv[-1] == "--help":
                             return subprocess.CompletedProcess(
                                 argv, 0, "  lint  check" if lint else "", ""
                             )
+
                         self.assertIn("lint" if lint else "verify", argv)
+
                         return subprocess.CompletedProcess(
                             argv, 1, "private-output", "private-error"
                         )
@@ -295,6 +311,7 @@ class DiagnosticCliTests(unittest.TestCase):
             values = original(unit)
             if unit == "podman.socket":
                 values["ExecStopPre"] = "/fake/command --password=" + secret
+
             return values
 
         def native(argv, **_kwargs):
@@ -324,6 +341,7 @@ class DiagnosticCliTests(unittest.TestCase):
             self.assertRaises(SystemExit) as exited,
         ):
             cli.main_cli()
+
         self.assertEqual(exited.exception.code, 1)
         self.assertIn("refuse Podman socket stop hooks", stderr.getvalue())
         self.assertNotIn(secret, stdout.getvalue() + stderr.getvalue())
@@ -343,6 +361,7 @@ class DiagnosticCliTests(unittest.TestCase):
             self.assertEqual(kwargs["stdout"], subprocess.DEVNULL)
             self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
             self.assertNotIn("glrt-fixture", argv)
+
             return subprocess.CompletedProcess(argv, 1)
 
         self.native.side_effect = native

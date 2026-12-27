@@ -35,6 +35,7 @@ class RetirementCliTests(unittest.TestCase):
             self.f.paths.runtime / str(self.f.uid) / "libpod/tmp",
         ):
             self.f.owned(path)
+
         self.f.owned(self.f.paths.runtime / str(self.f.uid) / "libpod/tmp/alive", b"", 0o600)
         self.f.owned(self.f.paths.proc_root / "4242")
         self.f.owned(self.f.paths.proc_root / "4242/fd")
@@ -56,6 +57,7 @@ class RetirementCliTests(unittest.TestCase):
             link.symlink_to(target)
             if os.getuid() == 0:
                 os.lchown(link, self.f.uid, self.f.gid)
+
         self.pending = self.f.private.parent / ".purge.pending"
         runtime = self.f.paths.runtime / str(self.f.uid)
         self.f.owned(runtime)
@@ -64,6 +66,7 @@ class RetirementCliTests(unittest.TestCase):
         self.bus.bind(str(runtime / "bus"))
         if os.getuid() == 0:
             os.chown(runtime / "bus", self.f.uid, self.f.gid)
+
         self.active = True
         self.socket_active = True
         # A failing manager leaves its unit "activating" between restarts.
@@ -98,6 +101,7 @@ class RetirementCliTests(unittest.TestCase):
             database.execute("CREATE TABLE DBConfig (SchemaVersion INTEGER)")
             database.execute("INSERT INTO DBConfig VALUES (1)")
             database.commit()
+
         path.chmod(0o600)
         if os.getuid() == 0:
             os.chown(path, self.f.uid, self.f.gid)
@@ -111,7 +115,9 @@ class RetirementCliTests(unittest.TestCase):
             if info is not None and path in self.root_owned:
                 fields = list(info)
                 fields[4:6] = [0, 0]
+
                 return os.stat_result(fields)
+
             return info
 
         self.info_patch = mock.patch.object(inspection, "path_info", side_effect=system_info)
@@ -127,6 +133,7 @@ class RetirementCliTests(unittest.TestCase):
                     fields = list(info)
                     fields[4:6] = [0, 0]
                     info = os.stat_result(fields)
+
                 yield stream, info
 
         file_patch = mock.patch.object(inspection, "regular_file", side_effect=public_file)
@@ -184,6 +191,7 @@ class RetirementCliTests(unittest.TestCase):
             values |= {"ExecStopPre": "", "ExecStopPost": ""}
         else:
             values["MainPID"] = "4242" if self.active else "0"
+
         return values
 
     def native(
@@ -195,6 +203,7 @@ class RetirementCliTests(unittest.TestCase):
         self.calls.append(tuple(args))
         if self.native_failure is not None and self.native_failure(args):
             raise operations.RunnerError("synthetic native retirement failure")
+
         if argv[0] == platform["systemctl"]:
             self.assertEqual(args[0], "--user")
             command = args[1]
@@ -206,9 +215,11 @@ class RetirementCliTests(unittest.TestCase):
                     for key, value in values.items()
                     if key not in {"ExecStopPre", "ExecStopPost"} or value
                 }
+
                 return subprocess.CompletedProcess(
                     argv, 0, "\n".join(f"{key}={value}" for key, value in values.items()), ""
                 )
+
             self.assertTrue(self.pending.exists(), "intent must precede every native mutation")
             if command == "daemon-reload":
                 self.loaded = self.unit.exists()
@@ -224,7 +235,9 @@ class RetirementCliTests(unittest.TestCase):
                 self.socket_active = False
             else:
                 self.fail(f"unexpected native mutation: {args}")
+
             return subprocess.CompletedProcess(argv, 0, "", "")
+
         return self.podman(argv, platform)
 
     def podman(self, argv, platform):
@@ -234,19 +247,23 @@ class RetirementCliTests(unittest.TestCase):
             index = arguments.index(platform["podman"])
             environment = dict(item.split("=", 1) for item in arguments[1:index])
             arguments = arguments[index:]
+
         self.assertEqual(arguments[0], platform["podman"])
         options, args = {}, arguments[1:]
         while args and args[0] in {"--root", "--runroot", "--tmpdir", "--storage-driver"}:
             options[args[0]], args = args[1], args[2:]
+
         self.calls[-1] = tuple(args)
         if args == ["--version"]:
             return subprocess.CompletedProcess(argv, 0, "podman version 5.6.0", "")
+
         # A native configured backend can redirect storage or refresh a cold runtime.
         # Model its destructive refresh so preservation tests require a live, confined engine.
         backend = "boltdb"
         if "CONTAINERS_CONF" in environment:
             engine = tomllib.loads(Path(environment["CONTAINERS_CONF"]).read_text())["engine"]
             backend = engine["database_backend"]
+
         root = Path(options.get("--root", str(self.f.root / "redirected-storage")))
         runroot = Path(options.get("--runroot", str(self.f.root / "redirected-runroot")))
         temporary = Path(options.get("--tmpdir", str(self.f.root / "redirected-temporary")))
@@ -254,12 +271,16 @@ class RetirementCliTests(unittest.TestCase):
         if not database.exists() or not runroot.is_dir() or not (temporary / "alive").is_file():
             self.initializations.append((root, runroot, temporary, backend))
             self.containers.pop("previous-stopped", None)
+
             return subprocess.CompletedProcess(argv, 125, "", "")
+
         if args[:2] == ["container", "exists"]:
             code = 125 if self.exists_error else 0 if self.name in self.containers else 1
             return subprocess.CompletedProcess(argv, code, "", "")
+
         if args[:2] == ["image", "inspect"]:
             return subprocess.CompletedProcess(argv, 0, "sha256:fixture-image", "")
+
         if args[:2] == ["inspect", "--format"] and args[2] != "{{json .State.Running}}":
             account = self.f.instance["account"]
             mounts = [
@@ -277,9 +298,12 @@ class RetirementCliTests(unittest.TestCase):
                 "mounts": mounts,
                 "image": "sha256:fixture-image",
             }
+
             return subprocess.CompletedProcess(argv, 0, json.dumps(observed), "")
+
         self.assertEqual(args[:3], ["inspect", "--format", "{{json .State.Running}}"])
         self.assertEqual(args[3], self.name)
+
         return subprocess.CompletedProcess(argv, 0, json.dumps(self.containers[self.name]), "")
 
     def trust(self, argv, **kwargs):
@@ -288,6 +312,7 @@ class RetirementCliTests(unittest.TestCase):
         self.assertTrue(self.pending.exists())
         if self.native_failure is not None and self.native_failure(argv):
             raise operations.RunnerError("synthetic trust failure")
+
         return subprocess.CompletedProcess(argv, 0, "", "")
 
     def add_certificates(self, *, created=False):
@@ -308,9 +333,11 @@ class RetirementCliTests(unittest.TestCase):
             policy = policies[name]
             if policy.uid == 0:
                 self.root_owned |= {policy.path, policy.path.parent}
+
             if not created:
                 self.f.owned(policy.path.parent, mode=0o700 if policy.uid else 0o755)
                 self.f.owned(policy.path, policy.content.encode(), policy.mode)
+
         self.directory = policies["registry_ca"].path.parent
         self.record = operations.registry_record(self.directory)
         if created:
@@ -328,7 +355,9 @@ class RetirementCliTests(unittest.TestCase):
                 operations.reconcile_ca(
                     self.f.instance, self.f.entry, self.f.private.parent, self.f.platform
                 )
+
         self.preserved = self.retained()
+
         return policies
 
     def test_retire_and_repeat_preserve_registration_storage_and_unrelated_containers(self):
@@ -414,6 +443,7 @@ class RetirementCliTests(unittest.TestCase):
             result = stop(entry, argv, **kwargs)
             if argv[1:3] == ["--user", "stop"] and argv[3] == self.unit.name:
                 self.stopped = stopped
+
             return result
 
         operations.run_as.side_effect = stop_into
@@ -457,6 +487,7 @@ class RetirementCliTests(unittest.TestCase):
                 if len(queries) == 3:
                     self.waiting, self.substate = "activating", "start"
                     values = properties(unit)
+
             return values
 
         self.properties = restart_on_second_query
@@ -505,25 +536,30 @@ class RetirementCliTests(unittest.TestCase):
                             )
                         else:
                             values.pop(field)
+
                     return values
 
                 before = self.f.snapshot()
                 with mock.patch.object(self, "properties", side_effect=invalid):
                     self.f.invoke("purge", expected=1)
+
                 self.assertEqual(self.f.snapshot(), before)
                 self.assertFalse(self.pending.exists())
                 self.assert_retained()
+
         native = self.native
 
         def failed_query(entry, argv, **kwargs):
             result = native(entry, argv, **kwargs)
             if argv[1:3] == ["--user", "show"]:
                 return subprocess.CompletedProcess(argv, 1, result.stdout, "query failed")
+
             return result
 
         before = self.f.snapshot()
         with mock.patch.object(operations, "run_as", side_effect=failed_query):
             self.f.invoke("purge", expected=1)
+
         self.assertEqual(self.f.snapshot(), before)
         self.assertFalse(self.pending.exists())
         self.assert_retained()
@@ -614,6 +650,7 @@ class RetirementCliTests(unittest.TestCase):
         self.add_certificates()
         for name in (".reconcile.pending", ".trust.pending"):
             self.f.owned(self.f.private.parent / name, b"pending\n", 0o600)
+
         self.native_failure = lambda args: args == [self.f.platform["trust"], "extract-compat"]
         self.f.invoke("purge", expected=1)
         self.assertFalse(self.unit.exists())
@@ -622,6 +659,7 @@ class RetirementCliTests(unittest.TestCase):
         self.f.invoke("purge")
         for name in (".reconcile.pending", ".trust.pending"):
             self.assertEqual((self.f.private.parent / name).read_bytes(), b"pending\n")
+
         self.assert_retained()
 
     def test_changed_declaration_cannot_redirect_interrupted_retirement(self):
@@ -631,10 +669,12 @@ class RetirementCliTests(unittest.TestCase):
         def interrupt(path):
             if path == policies["manager_ca"].path:
                 raise operations.RunnerError("synthetic retirement interruption")
+
             return original_remove(path)
 
         with mock.patch.object(retirement, "remove_managed_file", side_effect=interrupt):
             self.f.invoke("purge", expected=1)
+
         self.assertFalse(self.unit.exists())
         self.assertTrue(policies["manager_ca"].path.exists())
         common = self.f.root / "common.toml"
@@ -692,12 +732,15 @@ class RetirementCliTests(unittest.TestCase):
             if path == self.unit and info is not None:
                 fields = list(info)
                 fields[4] = self.f.uid + 1
+
                 return os.stat_result(fields)
+
             return info
 
         before = self.f.snapshot()
         with mock.patch.object(inspection, "path_info", side_effect=foreign):
             self.f.invoke("purge", expected=1)
+
         self.assertEqual(self.f.snapshot(), before)
         self.assertEqual(self.calls, [])
 
@@ -738,10 +781,12 @@ class RetirementCliTests(unittest.TestCase):
         def interrupt(path):
             if path == policies["manager_ca"].path:
                 raise operations.RunnerError("synthetic interruption")
+
             return original_remove(path)
 
         with mock.patch.object(retirement, "remove_managed_file", side_effect=interrupt):
             self.f.invoke("purge", expected=1)
+
         self.stale = True
         self.dropins_after_reload = "/fixture/foreign.conf"
         before = self.f.snapshot()
@@ -763,10 +808,12 @@ class RetirementCliTests(unittest.TestCase):
             values = original(unit)
             if unit == "podman.socket":
                 values |= {"LoadState": "not-found", "FragmentPath": "", "UnitFileState": ""}
+
             return values
 
         with mock.patch.object(self, "properties", side_effect=missing_socket):
             self.f.invoke("purge", expected=1)
+
         self.assertEqual(self.f.snapshot(), before)
         self.assert_retained()
 
@@ -783,12 +830,14 @@ class RetirementCliTests(unittest.TestCase):
         def assert_intent(path):
             if path == anchor.path:
                 self.assertTrue(json.loads(self.pending.read_text())["trust"])
+
             return original_remove(path)
 
         self.native_failure = None
         self.calls.clear()
         with mock.patch.object(retirement, "remove_managed_file", side_effect=assert_intent):
             self.f.invoke("purge")
+
         self.assertIn((self.f.platform["trust"], "extract-compat"), self.calls)
         self.assertFalse(anchor.path.exists())
         self.assert_retained()
@@ -808,12 +857,15 @@ class RetirementCliTests(unittest.TestCase):
                 if path == target and info is not None:
                     fields = list(info)
                     fields[5] = self.f.gid + 1
+
                     return os.stat_result(fields)
+
                 return info
 
             before = self.f.snapshot()
             with mock.patch.object(inspection, "path_info", side_effect=foreign_group):
                 self.f.invoke("purge", expected=1)
+
             self.assertEqual(self.f.snapshot(), before)
             self.assertEqual(self.calls, [])
 
@@ -823,11 +875,13 @@ class RetirementCliTests(unittest.TestCase):
         def unnamed(unit):
             values = original(unit)
             values["Names"] = ""
+
             return values
 
         before = self.f.snapshot()
         with mock.patch.object(self, "properties", side_effect=unnamed):
             self.f.invoke("purge", expected=1)
+
         self.assertEqual(self.f.snapshot(), before)
         self.assertFalse(any(call[1:2] == ("stop",) for call in self.calls))
 
@@ -841,6 +895,7 @@ class RetirementCliTests(unittest.TestCase):
             result = native(entry, argv, **kwargs)
             if argv[1:] == ["--user", "daemon-reload"]:
                 drift = True
+
             return result
 
         def changed(path):
@@ -848,7 +903,9 @@ class RetirementCliTests(unittest.TestCase):
             if drift and path == self.links[0].parent and info is not None:
                 fields = list(info)
                 fields[5] = self.f.gid + 1
+
                 return os.stat_result(fields)
+
             return info
 
         with (
@@ -856,6 +913,7 @@ class RetirementCliTests(unittest.TestCase):
             mock.patch.object(inspection, "path_info", side_effect=changed),
         ):
             self.f.invoke("purge", expected=1)
+
         self.assertTrue(self.links[0].is_symlink())
         self.assertTrue(self.unit.exists())
         self.assertFalse(any(call[1:2] == ("stop",) for call in self.calls))
@@ -869,6 +927,7 @@ class RetirementCliTests(unittest.TestCase):
                 with closing(sqlite3.connect(path)) as database:
                     database.execute("CREATE TABLE unrelated (value INTEGER)")
                     database.commit()
+
             self.preserved = self.retained()
             self.calls.clear()
             self.f.invoke("purge", expected=1)
@@ -897,10 +956,12 @@ class RetirementCliTests(unittest.TestCase):
         def replace_source(entry, argv, **kwargs):
             if argv[1:] == ["--user", "daemon-reload"]:
                 self.unit.write_text("fixture changed stop policy\n")
+
             return native(entry, argv, **kwargs)
 
         with mock.patch.object(operations, "run_as", side_effect=replace_source):
             self.f.invoke("purge", expected=1)
+
         self.assertTrue(self.active)
         self.assertTrue(self.containers[self.name])
         self.assertFalse(any(call[1:2] == ("stop",) for call in self.calls))
@@ -924,6 +985,7 @@ class RetirementCliTests(unittest.TestCase):
                     self.assertEqual(after[name][:4], value[:4])
                 else:
                     self.assertEqual(after[name], value)
+
             self.assertIs(self.containers["previous-stopped"], False)
             self.assertIs(self.containers["unrelated"], True)
 
@@ -935,10 +997,12 @@ class RetirementCliTests(unittest.TestCase):
             result = trust(argv, **kwargs)
             policy = policies["template"]
             self.f.owned(policy.path, policy.content.encode(), policy.mode)
+
             return result
 
         with mock.patch.object(operations, "run", side_effect=restore_policy):
             self.f.invoke("purge", expected=1)
+
         self.assertTrue(policies["template"].path.exists())
         self.assertEqual(json.loads(self.pending.read_text())["phase"], "services_stopped")
         self.f.invoke("purge")
@@ -955,10 +1019,12 @@ class RetirementCliTests(unittest.TestCase):
             result = remove(path)
             if path == self.unit:
                 self.f.owned(anchor.path, anchor.content.encode(), anchor.mode)
+
             return result
 
         with mock.patch.object(retirement, "remove_managed_file", side_effect=restore_anchor):
             self.f.invoke("purge")
+
         self.assertIn((self.f.platform["trust"], "extract-compat"), self.calls)
         self.assertFalse(anchor.path.exists())
         self.assert_retained()

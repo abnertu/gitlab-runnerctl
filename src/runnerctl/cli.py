@@ -43,6 +43,7 @@ def _idle_minutes(text: str) -> int:
         raise argparse.ArgumentTypeError(
             f"not a number of minutes from 1 to {IDLE_MINUTES_MAX}: {text}"
         )
+
     return int(text)
 
 
@@ -85,6 +86,7 @@ def parse_args() -> argparse.Namespace:
         command_parser.add_argument("instance")
         if command == "plan":
             command_parser.add_argument("--json", action="store_true")
+
         if command == "prune-volumes":
             command_parser.add_argument(
                 "--idle-minutes",
@@ -93,6 +95,7 @@ def parse_args() -> argparse.Namespace:
                 metavar="N",
                 help="remove a cache volume pair that no job changed for N minutes; default 20160",
             )
+
         if command == "remove":
             command_parser.add_argument(
                 "--yes", action="store_true", help="remove the instance; without it, only preview"
@@ -100,6 +103,7 @@ def parse_args() -> argparse.Namespace:
             command_parser.add_argument(
                 "--keep-gitlab", action="store_true", help="leave the runner in GitLab"
             )
+
     return parser.parse_args()
 
 
@@ -137,6 +141,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         operations.require_root()
         with operations.operation_lock():
             return _mutate(args, instance, platform)
+
     return 0
 
 
@@ -153,6 +158,7 @@ def _mutate(args: argparse.Namespace, instance: dict[str, Any], platform: dict[s
         )
         if result == "preview":
             return 1
+
         print(f"{args.instance}: {result}")
     elif args.command == "register":
         operations.register(instance, platform)
@@ -164,6 +170,7 @@ def _mutate(args: argparse.Namespace, instance: dict[str, Any], platform: dict[s
     elif args.command == "prune-volumes":
         result = operations.prune_volumes(instance, platform, idle_minutes=args.idle_minutes)
         print(f"{args.instance}: {result}")
+
     return 0
 
 

@@ -29,6 +29,7 @@ class ConfigTests(unittest.TestCase):
     def write(self, name: str, text: str) -> Path:
         path = self.root / name
         path.write_text(text, encoding="utf-8")
+
         return path
 
     def load(self, *names: str):
@@ -100,12 +101,14 @@ class ConfigTests(unittest.TestCase):
                 path = self.write(name, text)
                 with self.assertRaisesRegex(RunnerError, message):
                     load_instances([path])
+
                 path.unlink()
 
     def test_an_instance_without_ids_validates_without_host_lookups(self) -> None:
         for name in ("frontend.toml", "dotnet.toml"):
             text = (self.root / name).read_text()
             self.write(name, re.sub(r"(?m)^(uid|subordinate_id_start) = \d+\n", "", text))
+
         host = AssertionError("validation must not read host accounts")
         with (
             mock.patch.object(pwd, "getpwnam", side_effect=host),
@@ -113,6 +116,7 @@ class ConfigTests(unittest.TestCase):
         ):
             instances = self.load("frontend.toml", "dotnet.toml")
             validate_instances(instances)
+
         self.assertIsNone(instances["frontend"]["account"]["uid"])
         self.assertIsNone(instances["frontend"]["account"]["subUid"])
 
@@ -213,6 +217,7 @@ class ConfigTests(unittest.TestCase):
                     text = frontend.replace('cpus = "2"', line)
                 else:
                     text = frontend.replace("[runner]", f"[runner]\n{line}")
+
                 path = self.write("frontend.toml", text)
                 with self.assertRaisesRegex(RunnerError, rf"\b{key} must "):
                     validate_instances(load_instances([path]))

@@ -64,6 +64,7 @@ def gitlab_hostname(instance: dict[str, Any]) -> str:
     hostname = urlparse(str(instance["gitlab"]["url"])).hostname
     if hostname is None:
         raise RunnerError("GitLab URL does not contain a hostname")
+
     return hostname
 
 
@@ -92,6 +93,7 @@ def validate_instances(instances: dict[str, Any]) -> None:
         _check_resources(name, instance["runner"])
         _check_network(name, instance["network"])
         _check_ca_certificate(name, instance["gitlab"])
+
     _check_disjoint_ranges(instances)
 
 
@@ -101,16 +103,22 @@ def _check_identity(name: str, instance: dict[str, Any], claims: _Claims) -> Non
     uid = instance["account"]["uid"]
     if not INSTANCE_NAME.fullmatch(name):
         raise RunnerError(f"invalid instance name: {name}")
+
     if not ACCOUNT_NAME.fullmatch(user):
         raise RunnerError(f"invalid account name for {name}")
+
     if user == "root" or len(user) > MAX_ACCOUNT_NAME:
         raise RunnerError(f"unsafe account name for {name}")
+
     if not SERVICE_NAME.fullmatch(service):
         raise RunnerError(f"invalid service name for {name}")
+
     if user in claims.users or service in claims.services:
         raise RunnerError("Runner account and service names must be unique")
+
     if uid is not None and uid in claims.uids:
         raise RunnerError("Runner account UIDs must be unique")
+
     claims.users.add(user)
     claims.services.add(service)
     if uid is not None:
@@ -121,8 +129,10 @@ def _check_account(name: str, instance: dict[str, Any]) -> None:
     account = instance["account"]
     if not instance["runner"]["name"]:
         raise RunnerError(f"{name} runner name must not be empty")
+
     if account["uid"] is not None and account["uid"] <= 0:
         raise RunnerError(f"{name} uid must be a positive integer")
+
     if account["home"] != f"/home/{account['user']}":
         raise RunnerError(f"{name} must use its dedicated /home directory")
 
@@ -143,14 +153,17 @@ def _check_subordinate_ranges(name: str, account: dict[str, Any]) -> None:
     if account["uid"] is None:
         # The host allocates both; a host command reads them before it acts.
         return
+
     for range_name in SUBORDINATE_RANGES:
         id_range = account[range_name]
         if id_range["start"] <= 0 or id_range["count"] < MIN_SUBORDINATE_IDS:
             raise RunnerError(
                 f"{name} {range_name} must contain at least {MIN_SUBORDINATE_IDS} IDs"
             )
+
         if id_range["start"] + id_range["count"] - 1 > MAX_SUBORDINATE_ID:
             raise RunnerError(f"{name} has an invalid {range_name} range")
+
     if account["subUid"] != account["subGid"]:
         raise RunnerError(f"{name} subordinate UID and GID ranges must match")
 
@@ -164,13 +177,16 @@ def _check_images(name: str, instance: dict[str, Any]) -> None:
     for image_name in ("managerImage", "defaultJobImage"):
         if not _pinned(runner[image_name]):
             raise RunnerError(f"{name} {image_name} must be qualified and pinned")
+
     allowed = runner["allowedImages"]
     if not allowed or not any(
         fnmatch.fnmatchcase(runner["defaultJobImage"], pattern) for pattern in allowed
     ):
         raise RunnerError(f"{name} defaultJobImage must match allowedImages")
+
     if not _pinned(instance["validation"]["image"]):
         raise RunnerError(f"{name} validation image must be qualified and pinned")
+
     for pattern in [*allowed, *runner["allowedServices"]]:
         if not IMAGE_PATTERN.fullmatch(pattern) or pattern.endswith(LATEST_TAG):
             raise RunnerError(f"{name} has an invalid image allowlist pattern")
@@ -179,14 +195,18 @@ def _check_images(name: str, instance: dict[str, Any]) -> None:
 def _check_resources(name: str, runner: dict[str, Any]) -> None:
     if runner["concurrent"] != 1:
         raise RunnerError(f"{name} must remain a dedicated concurrent=1 stack")
+
     for key, value in (("cpus", runner["cpus"]), ("service_cpus", runner["serviceCpus"])):
         if value is None:
             continue
+
         if not CPU_PATTERN.fullmatch(value) or not CPU_MIN <= Decimal(value) <= CPU_MAX:
             raise RunnerError(f"{name} {key} must be a decimal from {CPU_MIN} to {CPU_MAX}")
+
     for key, value in (("memory", runner["memory"]), ("service_memory", runner["serviceMemory"])):
         if value is not None and not MEMORY_PATTERN.fullmatch(value):
             raise RunnerError(f"{name} {key} must be a positive size")
+
     if runner["shmSizeBytes"] <= 0:
         raise RunnerError(f"{name} shmSizeBytes must be positive")
 
@@ -195,6 +215,7 @@ def _check_network(name: str, network: dict[str, Any]) -> None:
     interface = network.get("requiredInterface")
     if interface is not None and not INTERFACE_NAME.fullmatch(interface):
         raise RunnerError(f"{name} has an invalid requiredInterface")
+
     dns = network.get("dns")
     if dns is not None:
         try:
@@ -207,8 +228,10 @@ def _check_ca_certificate(name: str, gitlab: dict[str, Any]) -> None:
     certificate = gitlab.get("caCertificate")
     if certificate is None:
         return
+
     if Path(certificate).suffix.lower() not in CA_SUFFIXES:
         raise RunnerError(f"{name} CA certificate must use .crt or .pem")
+
     if not Path(certificate).is_file():
         raise RunnerError(f"{name} CA certificate is missing: {certificate}")
 
@@ -255,16 +278,20 @@ def render_artifacts(instance: dict[str, Any]) -> dict[str, Any]:
     ):
         if value is not None:
             template.append(f"    {key} = {toml_string(value)}")
+
     if not runner["allowedServices"]:
         # GitLab Runner reads an empty allowlist as "allow all".
         template.append("    services_limit = 0")
+
     if dns is not None:
         template.append(f"    dns = [{toml_string(dns)}]")
+
     hostname = re.match(r"https://([^/:]+)", gitlab["url"])
     ca_line = ""
     if gitlab["caCertificate"] is not None and hostname is not None:
         certificate = f"/etc/gitlab-runner/certs/{hostname.group(1)}.crt"
         ca_line = f"  tls-ca-file = {toml_string(certificate)}\n"
+
     return {
         "registrationTemplate": "\n".join(template) + "\n",
         "configPolicy": {
@@ -296,15 +323,19 @@ def render_config(instance: dict[str, Any], metadata: dict[str, str]) -> str:
     config = policy["configPrefix"]
     if "token" not in metadata:
         return config
+
     registration = policy["registrationPrefix"]
     fields: list[str] = []
     if "id" in metadata:
         fields.append(f"  id = {metadata['id']}")
+
     fields.append(f"  token = {toml_string(metadata['token'])}")
     for key in REGISTRATION_TIMESTAMPS:
         if key in metadata:
             fields.append(f"  {key} = {metadata[key]}")
+
     registration = registration.replace("@REGISTRATION_METADATA@", "\n".join(fields), 1)
+
     return (
         config
         + "\n"
@@ -351,6 +382,7 @@ def render_service(instance: dict[str, Any], platform: dict[str, str]) -> str:
     ]
     if dns is not None:
         lines.append(f"  --dns {dns} \\")
+
     lines += [
         f"  {runner['managerImage']} \\",
         "  run \\",
@@ -367,6 +399,7 @@ def render_service(instance: dict[str, Any], platform: dict[str, str]) -> str:
         "[Install]",
         "WantedBy=default.target",
     ]
+
     return "\n".join(lines) + "\n"
 
 
@@ -374,6 +407,7 @@ def manager_matches(instance: dict[str, Any], uid: int, state: object, image_id:
     """Evaluate only declared isolation facts; never return raw inspect data."""
     if not isinstance(state, dict) or not isinstance(image_id, str) or not image_id:
         return False
+
     state = cast("dict[str, Any]", state)
     expected = {
         "/etc/gitlab-runner": f"{instance['account']['home']}/gitlab-runner/config",
@@ -383,10 +417,12 @@ def manager_matches(instance: dict[str, Any], uid: int, state: object, image_id:
     mounts: object = state.get("mounts")
     if not isinstance(mounts, list) or len(cast("list[object]", mounts)) != len(expected):
         return False
+
     seen: set[str] = set()
     for item in cast("list[object]", mounts):
         if not isinstance(item, dict):
             return False
+
         mount = cast("dict[str, Any]", item)
         destination = mount.get("Destination")
         if (
@@ -398,7 +434,9 @@ def manager_matches(instance: dict[str, Any], uid: int, state: object, image_id:
             or mount.get("RW") is not True
         ):
             return False
+
         seen.add(destination)
+
     return (
         state.get("running") is True
         and state.get("network") == "host"

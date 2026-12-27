@@ -56,6 +56,7 @@ class RunnerControlTests(unittest.TestCase):
                 self.runnerctl.operation_lock(path),
             ):
                 self.fail("acquired twice")
+
             with self.runnerctl.operation_lock(path):
                 pass
 
@@ -69,6 +70,7 @@ class RunnerControlTests(unittest.TestCase):
             self.assertRaises(self.runnerctl.RunnerError) as raised,
         ):
             self.runnerctl.run(["fake", "private"], timeout=1)
+
         self.assertNotIn("private", str(raised.exception))
 
     def test_cli_accepts_no_token_argument(
@@ -104,12 +106,16 @@ class RunnerControlTests(unittest.TestCase):
                 self.assertRaises(self.runnerctl.RunnerError),
             ):
                 self.runnerctl.check("frontend", instance, platform)
+
             with mock.patch.object(self.runnerctl, "_reconcile_impl", return_value=False):
                 self.runnerctl.reconcile(instance, platform)
+
             with mock.patch.object(self.runnerctl, "_register_impl"):
                 self.runnerctl.register(instance, platform)
+
             with mock.patch.object(self.runnerctl, "_verify_impl"):
                 self.runnerctl.verify(instance, platform)
+
             with mock.patch.object(self.runnerctl, "_status_impl"):
                 self.runnerctl.status("frontend", instance, platform)
 
@@ -205,6 +211,7 @@ class RunnerControlTests(unittest.TestCase):
             )
             (root / "frontend.toml").write_text(text)
             instance = load_instances([root / "frontend.toml"])["frontend"]
+
         for rendered in (
             self.runnerctl.render_registration_template(instance),
             self.runnerctl.render_config(instance, {"token": "test-only-value"}),
@@ -259,6 +266,7 @@ class RunnerControlTests(unittest.TestCase):
                 path.write_text(content)
                 with self.assertRaises(self.runnerctl.RunnerError) as raised:
                     self.runnerctl.registration_metadata(path)
+
                 self.assertNotIn("private", str(raised.exception))
                 self.assertEqual(path.read_text(), content)
 
@@ -353,6 +361,7 @@ class RunnerControlTests(unittest.TestCase):
         completed = subprocess.CompletedProcess([], 0, "", "")
         with mock.patch.object(self.runnerctl.subprocess, "run", return_value=completed) as native:
             self.runnerctl.run(["/fixture/curl"], capture=True)
+
         self.assertIsNone(native.call_args.kwargs["cwd"])
 
     def test_atomic_write_preserves_an_unchanged_file(self) -> None:
@@ -409,6 +418,7 @@ class RunnerControlTests(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(self.runnerctl.RunnerError, "trust failed"):
                     self.runnerctl.reconcile_ca(instance, entry, config, platform)
+
                 self.assertTrue((config / ".trust.pending").exists())
                 self.runnerctl.reconcile_ca(instance, entry, config, platform)
                 self.assertFalse((config / ".trust.pending").exists())
@@ -523,6 +533,7 @@ class RunnerControlTests(unittest.TestCase):
             self.assertFalse(
                 self.runnerctl.manager_matches(instance, uid, state | change, "fixture-image")
             )
+
         state["mounts"][2]["Source"] = "/run/user/999/podman/podman.sock"
         self.assertFalse(self.runnerctl.manager_matches(instance, uid, state, "fixture-image"))
         self.assertFalse(self.runnerctl.manager_matches(instance, uid, [], "fixture-image"))
@@ -602,6 +613,7 @@ class RunnerControlTests(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(self.runnerctl.RunnerError, error):
                         self.runnerctl.validate_job_network(instance, self.platform, entry)
+
                 calls = [call.args[1] for call in invoked.call_args_list]
                 self.assertEqual(len(calls), len(curl_results) + 2)
                 # A job ignores the host's /etc/hosts; the CA file has mode 0600.
@@ -611,8 +623,10 @@ class RunnerControlTests(unittest.TestCase):
                 # Public job checks keep curl's output in failure diagnostics.
                 for call in invoked.call_args_list[1:-1]:
                     self.assertTrue(call.kwargs["public"])
+
                 if len(curl_results) == 2:
                     self.assertEqual(calls[2], [*calls[1], "--ipv4"])
+
                 passed_over_ipv4 = "passed over IPv4 only" in rendered.getvalue()
                 self.assertEqual(passed_over_ipv4, name == "retry passes")
                 self.assertEqual(calls[-1][1:4], ["network", "rm", "--force"])
@@ -668,6 +682,7 @@ class ReconcileTests(unittest.TestCase):
         self.addCleanup(stack.close)
         for name in ("require_root", "check_prerequisites", "verify_rootless_podman"):
             stack.enter_context(mock.patch.object(operations, name))
+
         stack.enter_context(mock.patch.object(operations, "inspect_policy", return_value=[]))
         stack.enter_context(
             mock.patch.object(operations, "ensure_account", return_value=self.entry)
@@ -695,14 +710,19 @@ class ReconcileTests(unittest.TestCase):
         self.calls.append(command)
         if command[1:3] == ["image", "exists"]:
             return subprocess.CompletedProcess(command, 0 if self.image_present else 1)
+
         if command[1:2] == ["pull"]:
             self.image_present = True
+
         if "is-active" in command:
             return subprocess.CompletedProcess(command, 0 if self.active else 3)
+
         if "restart" in command and self.fail_restart:
             raise operations.RunnerError("restart failed")
+
         if "start" in command or "restart" in command:
             self.active = True
+
         return subprocess.CompletedProcess(command, 0)
 
     def reconcile(self) -> bool:
@@ -733,12 +753,14 @@ class ReconcileTests(unittest.TestCase):
                     path.write_text(
                         f"{self.entry.pw_name}:{allocation['start']}:{allocation['count']}\n"
                     )
+
                 target.write_text(target.read_text() + f"{self.entry.pw_uid}:300000:65536\n")
                 before = {path: path.read_bytes() for path, _ in allocations}
                 self.calls.clear()
                 self.native_run.reset_mock()
                 with redirect_stderr(StringIO()), self.assertRaises(operations.RunnerError):
                     self.reconcile()
+
                 self.assertEqual({path: path.read_bytes() for path, _ in allocations}, before)
                 self.native_run.assert_not_called()
                 self.assertEqual(self.calls, [])
@@ -756,12 +778,15 @@ class ReconcileTests(unittest.TestCase):
         if linger:
             (paths.linger / self.entry.pw_name).parent.mkdir()
             (paths.linger / self.entry.pw_name).touch()
+
         account = self.instance["account"]
         for path, key in ((paths.subuid, "subUid"), (paths.subgid, "subGid")):
             path.write_text(f"{self.entry.pw_name}:{account[key]['start'] + shift}:65536\n")
+
         self.native_run.side_effect = lambda argv, **_: subprocess.CompletedProcess(
             argv, 0, f"{self.entry.pw_name} L 1970-01-02 -1 -1 -1 -1\n", ""
         )
+
         return paths
 
     def test_nixos_reconcile_leaves_the_account_and_sub_ids_to_the_host(self) -> None:
@@ -772,6 +797,7 @@ class ReconcileTests(unittest.TestCase):
             redirect_stderr(StringIO()),
         ):
             self.assertTrue(operations.reconcile(self.instance, self.platform, paths=paths))
+
         self.assertEqual({path: path.read_bytes() for path in before}, before)
         native = [argv for call in self.native_run.call_args_list for argv in [call.args[0]]]
         self.assertFalse(any(Path(argv[0]).name in {"useradd", "usermod"} for argv in native))
@@ -797,6 +823,7 @@ class ReconcileTests(unittest.TestCase):
                     ),
                 ):
                     operations.reconcile(self.instance, self.platform, paths=paths)
+
                 self.assertEqual(self.calls, [])
                 self.assertFalse(self.pending.exists())
                 shutil.rmtree(paths.linger, ignore_errors=True)
@@ -805,17 +832,20 @@ class ReconcileTests(unittest.TestCase):
         rendered = StringIO()
         with redirect_stderr(rendered):
             self.assertTrue(self.reconcile())
+
         for stage in self.STAGES:
             self.assertIn(stage, rendered.getvalue())
 
     def test_second_reconcile_changes_nothing(self) -> None:
         with redirect_stderr(StringIO()):
             self.reconcile()
+
         files = [path for path in self.root.rglob("*") if path.is_file()]
         before = {path: path.stat().st_ino for path in files}
         self.calls.clear()
         with redirect_stderr(StringIO()):
             self.assertFalse(self.reconcile())
+
         self.assertEqual(before, {path: path.stat().st_ino for path in files})
         mutating = ("restart", "pull", "daemon-reload")
         self.assertFalse(any(word in call for call in self.calls for word in mutating))
@@ -823,6 +853,7 @@ class ReconcileTests(unittest.TestCase):
     def test_failed_restart_keeps_pending_and_the_next_run_retries(self) -> None:
         with redirect_stderr(StringIO()):
             self.reconcile()
+
         self.change_memory()
         self.fail_restart = True
         failure = StringIO()
@@ -831,6 +862,7 @@ class ReconcileTests(unittest.TestCase):
             self.assertRaisesRegex(operations.RunnerError, "restart failed"),
         ):
             self.reconcile()
+
         self.assertIn("[failed] Converging Runner service", failure.getvalue())
         self.assertNotIn("[done] Converging Runner service", failure.getvalue())
         self.assertTrue(self.pending.exists())
@@ -843,6 +875,7 @@ class ReconcileTests(unittest.TestCase):
     def test_manager_drift_forces_a_restart_until_it_succeeds(self) -> None:
         with redirect_stderr(StringIO()):
             self.reconcile()
+
         self.inspect.return_value = "drifted"
         self.fail_restart = True
         with (
@@ -850,11 +883,13 @@ class ReconcileTests(unittest.TestCase):
             self.assertRaisesRegex(operations.RunnerError, "restart failed"),
         ):
             self.reconcile()
+
         self.assertTrue(self.pending.exists())
         self.fail_restart = False
         self.calls.clear()
         with redirect_stderr(StringIO()):
             self.assertTrue(self.reconcile())
+
         self.assertTrue(self.restarted())
         self.inspect.return_value = "matches-declaration"
         with redirect_stderr(StringIO()):
@@ -884,7 +919,9 @@ class ReconcileTests(unittest.TestCase):
             ):
                 fields = list(result)
                 fields[4:6] = [0, 0]
+
                 return os.stat_result(fields)
+
             return result
 
         self.not_root: set[Path] = set()
@@ -895,6 +932,7 @@ class ReconcileTests(unittest.TestCase):
             mock.patch.object(operations, "atomic_write", side_effect=write_as_test_user)
         )
         stack.enter_context(mock.patch.object(inspection, "path_info", side_effect=root_info))
+
         return system[1] / gitlab_hostname(self.instance)
 
     def drop_ca(self) -> None:
@@ -918,6 +956,7 @@ class ReconcileTests(unittest.TestCase):
         operations.registry_record(staging).write_text("fixture record\n")
         for name in names:
             (staging / name).write_text("fixture content\n")
+
         return staging
 
     def move_host(self, host: str = "new.gitlab.example") -> Path:
@@ -1224,6 +1263,7 @@ class ReconcileTests(unittest.TestCase):
     def libc(self, renameat2=None):
         """Patch the C library that the rename loads; without `renameat2`, it lacks the call."""
         stub = SimpleNamespace() if renameat2 is None else SimpleNamespace(renameat2=renameat2)
+
         return mock.patch.object(ctypes, "CDLL", return_value=stub)
 
     def test_interrupted_registry_directory_is_finished_by_the_next_reconcile(self) -> None:
@@ -1236,6 +1276,7 @@ class ReconcileTests(unittest.TestCase):
 
         with self.libc(fail):
             self.failing("cannot create registry certificate directory")
+
         self.assertFalse(directory.exists())
         self.assertEqual(
             [path.name for path in staging.iterdir()],
@@ -1271,6 +1312,7 @@ class ReconcileTests(unittest.TestCase):
                 else:
                     (staging / name).write_text("foreign fixture content\n")
                     self.not_root.add(staging / name)
+
                 self.failing("unexpected registry certificate staging directory")
                 self.assertTrue((staging / name).exists())
                 self.assertFalse(directory.exists())
@@ -1306,6 +1348,7 @@ class ReconcileTests(unittest.TestCase):
 
         with self.libc(operator_mkdir):
             self.failing("registry certificate directory appeared")
+
         self.assertEqual(list(directory.iterdir()), [])
 
     def test_creation_refuses_without_renameat2(self) -> None:
@@ -1313,6 +1356,7 @@ class ReconcileTests(unittest.TestCase):
         message = f"without renameat2 and RENAME_NOREPLACE: {directory}"
         with self.libc():
             self.failing(message)
+
         for code in (errno.ENOSYS, errno.EINVAL):
             with self.subTest(errno=errno.errorcode[code]):
 
@@ -1322,6 +1366,7 @@ class ReconcileTests(unittest.TestCase):
 
                 with self.libc(unsupported):
                     self.failing(message)
+
         self.assertFalse(directory.exists())
 
     def test_creation_refuses_a_staging_record_that_is_not_a_file(self) -> None:
@@ -1336,6 +1381,7 @@ class ReconcileTests(unittest.TestCase):
                     record.symlink_to(self.root / "public.crt")
                 else:
                     record.mkdir()
+
                 self.failing("unexpected registry certificate staging directory")
                 self.assertFalse(directory.exists())
 
@@ -1356,16 +1402,19 @@ class ReconcileTests(unittest.TestCase):
             directory / self.copy_name(),
         ):
             path.unlink()
+
         self.drop_ca()
         rmdir = os.rmdir
 
         def refuse(path, *args, **kwargs):
             if path == operations.registry_staging(directory).name:
                 raise OSError(errno.EBUSY, "synthetic rmdir failure")
+
             return rmdir(path, *args, **kwargs)
 
         with mock.patch.object(os, "rmdir", side_effect=refuse):
             self.failing("cannot remove registry certificate directory")
+
         self.assertTrue(self.pending.exists())
         self.assertEqual(
             [path.name for path in directory.iterdir()],
@@ -1394,6 +1443,7 @@ class RunnerStatusTests(unittest.TestCase):
             (self.paths.subgid, account["subGid"]),
         ):
             path.write_text(f"{account['user']}:{allocation['start']}:{allocation['count']}\n")
+
         self.socket_path = self.paths.runtime / str(self.entry.pw_uid) / "podman/podman.sock"
         self.socket_path.parent.mkdir(parents=True)
         podman_socket = socket.socket(socket.AF_UNIX)
@@ -1434,11 +1484,13 @@ class RunnerStatusTests(unittest.TestCase):
             stack.enter_context(
                 mock.patch.object(operations, name, side_effect=AssertionError("mutation"))
             )
+
         read_text = Path.read_text
 
         def fixture_read(path, *args, **kwargs):
             if not (path.is_relative_to(self.root) or path.is_relative_to(FIXTURES)):
                 raise AssertionError("status read outside isolated fixtures")
+
             return read_text(path, *args, **kwargs)
 
         stack.enter_context(
@@ -1455,15 +1507,19 @@ class RunnerStatusTests(unittest.TestCase):
             environment = kwargs["env"]
             self.assertEqual(environment["XDG_RUNTIME_DIR"], str(self.socket_path.parents[1]))
             code = 0 if self.service_state == "active" else 3
+
             return subprocess.CompletedProcess(argv, code, self.service_state + "\n")
+
         if platform["podman"] in argv:
             command = argv[argv.index(platform["podman"]) + 1 :]
             if command[0] == "inspect":
                 return subprocess.CompletedProcess(
                     argv, int(self.container_missing), json.dumps(self.manager_state)
                 )
+
             if command[:2] == ["image", "inspect"]:
                 return subprocess.CompletedProcess(argv, 0, "fixture-image\n")
+
         raise AssertionError("unexpected native command")
 
     def inspect(self):
@@ -1484,11 +1540,13 @@ class RunnerStatusTests(unittest.TestCase):
             self.assertRaises(SystemExit) as exited,
         ):
             cli.main_cli()
+
         self.assertEqual(exited.exception.code, 0, stderr.getvalue())
         self.assertNotIn(self.secret, stdout.getvalue() + stderr.getvalue())
         line = stdout.getvalue().strip()
         name, fields = line.split(": ", 1)
         self.assertEqual(name, "frontend")
+
         return dict(field.split("=", 1) for field in fields.split(", "))
 
     def test_status_native_failure_retains_both_diagnostic_streams(self) -> None:
@@ -1497,6 +1555,7 @@ class RunnerStatusTests(unittest.TestCase):
         def native(argv, **kwargs):
             if PLATFORMS["arch"]["systemctl"] in argv:
                 return subprocess.CompletedProcess(argv, 2, "unavailable", "public status failure")
+
             return original(argv, **kwargs)
 
         output = StringIO()
@@ -1517,6 +1576,7 @@ class RunnerStatusTests(unittest.TestCase):
             self.assertRaises(SystemExit) as exited,
         ):
             cli.main_cli()
+
         self.assertEqual(exited.exception.code, 0)
         self.assertIn("unavailable", output.getvalue())
         self.assertIn("public status failure", output.getvalue())
@@ -1546,6 +1606,7 @@ class RunnerStatusTests(unittest.TestCase):
             self.assertRaises(SystemExit) as exited,
         ):
             cli.main_cli()
+
         self.assertEqual(exited.exception.code, 1)
         self.assertIn("partial status <redacted>", stderr.getvalue())
         self.assertIn("partial status error", stderr.getvalue())

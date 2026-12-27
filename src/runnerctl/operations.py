@@ -95,9 +95,11 @@ def run(
     """
     if not argv:
         raise ValueError("native command is required")
+
     executable = Path(argv[0]).name
     if public and diagnostics.verbose():
         diagnostics.emit(f"+ {executable}")
+
     try:
         result = subprocess.run(
             argv,
@@ -113,22 +115,27 @@ def run(
         message = f"command timed out after {timeout}s: {executable}"
         if public:
             message += "\n" + diagnostics.streams(error.stdout, error.stderr)
+
         raise RunnerError(message) from None
     except OSError as error:
         raise RunnerError(
             f"command could not start: {executable} ({type(error).__name__})"
         ) from None
+
     if check and result.returncode != 0:
         message = f"command failed with exit code {result.returncode}: {executable}"
         if public:
             message += "\n" + diagnostics.streams(result.stdout, result.stderr)
+
         raise RunnerError(message)
+
     if (
         public
         and (diagnostics.verbose() or not capture or result.returncode not in expected)
         and (result.stdout or result.stderr)
     ):
         diagnostics.emit(diagnostics.streams(result.stdout, result.stderr))
+
     return result
 
 
@@ -186,18 +193,23 @@ def prepare_instance(
             raise RunnerError(
                 f"{account['user']} needs uid and subordinate_id_start on {platform['name']}"
             )
+
         return instance
+
     if command == "purge":
         raise RunnerError(
             "purge is not available on NixOS; run remove, then drop the instance"
             " from the NixOS configuration"
         )
+
     if instance["gitlab"]["caCertificate"] is not None:
         raise RunnerError(
             "gitlab.ca_certificate is not supported on NixOS; trust the CA in the NixOS configuration"
         )
+
     if command == "status":
         return _status_identity(name, instance)
+
     resolved = _host_identity(instance, DEFAULT_PATHS)
     account = resolved["account"]
     if None in (account["uid"], account["subUid"], account["subGid"]):
@@ -205,7 +217,9 @@ def prepare_instance(
             f"{account['user']} has no account or sub-ID range on this host; "
             f"declare it in {HOST_DECLARATION}"
         )
+
     validate_instances({name: resolved})
+
     return resolved
 
 
@@ -220,10 +234,12 @@ def _status_identity(name: str, instance: dict[str, Any]) -> dict[str, Any]:
         if account["uid"] is not None:
             if account["subUid"] is None or account["subGid"] is None:
                 raise RunnerError("the host allocated only one sub-ID range")
+
             validate_instances({name: resolved})
     except RunnerError:
         resolved = copy.deepcopy(instance)
         resolved["account"] |= {"subUid": None, "subGid": None}
+
     return resolved
 
 
@@ -232,10 +248,12 @@ def _host_identity(instance: dict[str, Any], paths: HostPaths) -> dict[str, Any]
     account = instance["account"]
     if account["uid"] is not None:
         return instance
+
     try:
         entry = pwd.getpwnam(account["user"])
     except KeyError:
         return instance
+
     aliases = (str(entry.pw_uid),)
     resolved = copy.deepcopy(instance)
     resolved["account"] |= {
@@ -243,6 +261,7 @@ def _host_identity(instance: dict[str, Any], paths: HostPaths) -> dict[str, Any]
         "subUid": subordinate_allocation(paths.subuid, entry.pw_name, aliases=aliases),
         "subGid": subordinate_allocation(paths.subgid, entry.pw_name, aliases=aliases),
     }
+
     return resolved
 
 
@@ -253,11 +272,13 @@ def required_interface_is_up(name: str | None, ip_path: str) -> None:
     """
     if name is None:
         return
+
     result = run(
         [ip_path, "-json", "link", "show", "dev", name], capture=True, check=False, public=True
     )
     if result.returncode != 0:
         raise RunnerError(f"required network interface is missing: {name}")
+
     links = json.loads(result.stdout)
     if len(links) != 1 or "UP" not in links[0].get("flags", []):
         raise RunnerError(f"required network interface is not up: {name}")
@@ -293,6 +314,7 @@ def ensure_account(instance: dict[str, Any], platform: dict[str, str]) -> pwd.st
             raise RunnerError(f"Runner account was not created: {account['user']}")
 
     require_locked_password(entry, platform)
+
     return entry
 
 
@@ -321,7 +343,9 @@ def host_account(
             f"{account['user']} must exist with its sub-ID ranges and linger; "
             f"declare it in {HOST_DECLARATION}"
         )
+
     require_locked_password(entry, platform)
+
     return entry
 
 
@@ -345,15 +369,19 @@ def registration_metadata(config_path: Path) -> dict[str, str]:
     registration = _single_registration(config_path)
     if registration is None:
         return {}
+
     token = registration.get("token")
     if not isinstance(token, str) or not token:
         raise RunnerError("dedicated Runner config contains an incomplete registration")
+
     metadata = {"token": token}
     if "id" in registration:
         metadata["id"] = _registration_id(registration["id"])
+
     for key in REGISTRATION_TIMESTAMPS:
         if key in registration:
             metadata[key] = _registration_timestamp(registration[key])
+
     return metadata
 
 
@@ -362,28 +390,35 @@ def _single_registration(config_path: Path) -> dict[str, Any] | None:
         document = tomllib.loads(read_managed(config_path))
     except (ValueError, UnicodeError):
         raise RunnerError("dedicated Runner config is invalid TOML") from None
+
     registrations: object = document.get("runners", [])
     if not isinstance(registrations, list):
         raise RunnerError("dedicated Runner registrations must be a list")
+
     entries = cast("list[object]", registrations)
     if len(entries) > 1:
         raise RunnerError("dedicated Runner config contains multiple registrations")
+
     if not entries:
         return None
+
     if not isinstance(entries[0], dict):
         raise RunnerError("dedicated Runner config contains an incomplete registration")
+
     return cast("dict[str, Any]", entries[0])
 
 
 def _registration_id(value: object) -> str:
     if type(value) is not int or value <= 0:
         raise RunnerError("dedicated Runner registration has an invalid ID")
+
     return str(value)
 
 
 def _registration_timestamp(value: object) -> str:
     if not isinstance(value, datetime) or value.tzinfo is None:
         raise RunnerError("dedicated Runner registration has an invalid timestamp")
+
     return value.isoformat().replace("+00:00", "Z")
 
 
@@ -392,6 +427,7 @@ def session_environment(
 ) -> dict[str, str]:
     """The Runner account's home, runtime directory and user bus."""
     runtime_dir = runtime / str(entry.pw_uid)
+
     return {
         "HOME": entry.pw_dir,
         "XDG_RUNTIME_DIR": str(runtime_dir),
@@ -436,6 +472,7 @@ def run_as(
     The command runs from `/`: the caller's directory can deny the Runner account.
     """
     session = [f"{name}={value}" for name, value in session_environment(entry).items()]
+
     return run(
         [
             *as_account(entry, platform),
@@ -472,6 +509,7 @@ def ensure_directories(entry: pwd.struct_passwd) -> tuple[Path, Path, Path]:
         unit_dir,
     ):
         ensure_directory(path, mode=0o700, uid=entry.pw_uid, gid=entry.pw_gid)
+
     return config_dir, cache_dir, unit_dir
 
 
@@ -481,7 +519,9 @@ def wait_for_path(path: Path, timeout: float = 30.0) -> None:
     while time.monotonic() < deadline:
         if path.exists():
             return
+
         time.sleep(0.25)
+
     raise RunnerError(f"timed out waiting for required runtime path: {path}")
 
 
@@ -521,6 +561,7 @@ def _entries(directory: Path) -> set[str] | None:
     info = inspection.path_info(directory)
     if info is None or not stat.S_ISDIR(info.st_mode) or info.st_uid != 0:
         return None
+
     try:
         with directory_fd(directory) as descriptor:
             return set(os.listdir(descriptor))
@@ -544,11 +585,14 @@ def _staging(directory: Path) -> RegistryWithdrawal | None:
     entries = _entries(staging)
     if entries is None:
         return None
+
     temporaries = {name for name in entries if ADAPTER_TEMPORARY.fullmatch(name)}
     if not entries - temporaries <= {REGISTRY_RECORD}:
         return None
+
     if not all(_root_file(staging / name) for name in entries):
         return None
+
     return RegistryWithdrawal(staging, tuple(sorted(staging / name for name in temporaries)))
 
 
@@ -561,9 +605,11 @@ def _recorded(directory: Path, copy: Path | None) -> tuple[bool, list[Path]]:
     entries = _entries(directory)
     if entries is None or not _root_file(registry_record(directory)):
         return False, []
+
     temporaries = {name for name in entries if ADAPTER_TEMPORARY.fullmatch(name)}
     if entries - temporaries - ({copy.name} if copy else set()) != {REGISTRY_RECORD}:
         return False, []
+
     return not temporaries, sorted(directory / name for name in temporaries)
 
 
@@ -594,6 +640,7 @@ def _write_record_at(directory: Path, flags: int) -> None:
             os.fsync(descriptor)
         finally:
             os.close(descriptor)
+
         os.fsync(parent)
 
 
@@ -602,6 +649,7 @@ def _renameat2() -> Callable[..., int] | None:
         libc = ctypes.CDLL(None, use_errno=True)
     except OSError:
         return None
+
     return cast("Callable[..., int] | None", getattr(libc, "renameat2", None))
 
 
@@ -615,16 +663,21 @@ def _rename_noreplace(
     renameat2 = _renameat2()
     if renameat2 is None:
         raise RunnerError(unsupported)
+
     names = (os.fsencode(source), os.fsencode(target.name))
     if renameat2(parent, names[0], parent, names[1], RENAME_NOREPLACE) == 0:
         return
+
     error = ctypes.get_errno()
     if error == errno.ENOENT:
         raise FileNotFoundError(error, os.strerror(error), source)
+
     if error == errno.EEXIST:
         raise RunnerError(f"registry certificate directory appeared: {target}")
+
     if error in (errno.ENOSYS, errno.EINVAL):
         raise RunnerError(unsupported)
+
     raise RunnerError(f"{failed}: {directory}")
 
 
@@ -636,11 +689,14 @@ def _create_registry_directory(directory: Path, before_change: Callable[[], None
         leftover = _staging(directory)
         if leftover is None:
             raise RunnerError(f"unexpected registry certificate staging directory: {staging}")
+
     if before_change is not None:
         before_change()
+
     with directory_fd(directory.parent, create=True) as parent:
         with contextlib.suppress(FileExistsError):
             os.mkdir(staging.name, 0o755, dir_fd=parent)
+
         with directory_fd(staging) as descriptor:
             _unlink(
                 descriptor,
@@ -649,9 +705,11 @@ def _create_registry_directory(directory: Path, before_change: Callable[[], None
             )
             os.fchown(descriptor, 0, 0)
             os.fchmod(descriptor, 0o755)
+
         _write_record(staging)
         with directory_fd(staging) as descriptor:
             os.fsync(descriptor)
+
         _rename_noreplace(parent, staging.name, directory, "create")
         os.fsync(parent)
 
@@ -667,6 +725,7 @@ def registry_withdrawals(directory: Path, copy: Path | None = None) -> list[Regi
         RegistryWithdrawal(directory, ()) if removable else None,
         _staging(directory),
     ]
+
     return [withdrawal for withdrawal in found if withdrawal is not None]
 
 
@@ -872,6 +931,7 @@ def _remove_staging(withdrawal: RegistryWithdrawal) -> None:
             with directory_fd(staging) as descriptor:
                 _unlink(descriptor, names, staging)
                 os.fsync(descriptor)
+
             os.rmdir(staging.name, dir_fd=parent)
             os.fsync(parent)
     except FileNotFoundError:
@@ -918,10 +978,12 @@ def withdraw_registry_directory(
     for withdrawal in reversed(removable):
         if before_change is not None:
             before_change()
+
         if withdrawal.directory == directory:
             _remove_recorded(directory)
         else:
             _remove_staging(withdrawal)
+
     return bool(removable)
 
 
@@ -953,16 +1015,19 @@ def reconcile_ca(
     def mark_trust():
         if before_change is not None:
             before_change()
+
         atomic_write(trust_pending, "pending\n", mode=0o600, uid=entry.pw_uid, gid=entry.pw_gid)
 
     if source:
         source_path = Path(source)
         if source_path.suffix.lower() not in {".crt", ".pem"} or not source_path.is_file():
             raise RunnerError("GitLab CA certificate must be a readable .crt or .pem file")
+
         content = source_path.read_text()
         ensure_directory(manager_certificate.parent, mode=0o700, uid=entry.pw_uid, gid=entry.pw_gid)
         if inspection.path_info(registry_certificate.parent) is None:
             _create_registry_directory(registry_certificate.parent, before_change)
+
         # `inspect_policy` refused a registry directory with other metadata; never change it here.
         ensure_directory(system_certificate.parent, mode=0o755, uid=0, gid=0)
         # The registry copy goes first: it proves the manager copy, and finds an interrupted install.
@@ -1001,6 +1066,7 @@ def reconcile_ca(
     if system_trust_changed or trust_pending.exists():
         run([platform["trust"], "extract-compat"], public=True)
         remove_managed_file(trust_pending)
+
     return changed
 
 
@@ -1016,6 +1082,7 @@ def verify_rootless_podman(
     version_match = re.search(r"(\d+)\.(\d+)\.(\d+)", version_result.stdout)
     if version_match is None or tuple(map(int, version_match.groups())) < (4, 2, 0):
         raise RunnerError("rootless Podman 4.2.0 or newer is required")
+
     info_result = run_as(
         entry,
         [podman_path, "info", "--format", "json"],
@@ -1025,6 +1092,7 @@ def verify_rootless_podman(
     info = json.loads(info_result.stdout)
     if not info.get("host", {}).get("security", {}).get("rootless", False):
         raise RunnerError(f"Podman is not rootless for {entry.pw_name}")
+
     if info.get("host", {}).get("networkBackend") != "netavark":
         raise RunnerError(f"Podman does not use netavark for {entry.pw_name}")
 
@@ -1055,7 +1123,9 @@ def health_command(instance: dict[str, Any], platform: dict[str, str]) -> list[s
     ca_certificate = instance["gitlab"].get("caCertificate")
     if ca_certificate:
         command.extend(["--cacert", ca_certificate])
+
     command.append(instance["gitlab"]["healthUrl"])
+
     return command
 
 
@@ -1065,14 +1135,18 @@ def check_prerequisites(instance: dict[str, Any], platform: dict[str, str]) -> N
     tools = ["curl", "env", "podman", "ip", "aardvarkDns", "passwd", "setpriv", "systemctl"]
     if platform["accounts"] != "host":
         tools += ["useradd", "usermod", "loginctl"]
+
     executables = [platform[key] for key in tools]
     if instance["gitlab"].get("caCertificate"):
         executables.append(platform["trust"])
+
     for executable in executables:
         if not Path(executable).is_file():
             raise RunnerError(f"required host executable is missing: {executable}")
+
     if not Path("/sys/fs/cgroup/cgroup.controllers").is_file():
         raise RunnerError("rootless Podman Runner hosts require cgroup v2")
+
     verify_aardvark(platform)
     run(health_command(instance, platform), capture=True, public=True)
 
@@ -1087,6 +1161,7 @@ def _check_impl(
     require_root()
     with progress.task("Checking prerequisites"):
         check_prerequisites(instance, platform)
+
     with progress.external_output():
         print(f"{instance_name}: prerequisites ready")
 
@@ -1150,8 +1225,10 @@ def _reconcile_impl(
     inspect_policy(instance, platform, paths=paths, retirement_allowed=False)
     with progress.task("Checking prerequisites"):
         check_prerequisites(instance, platform)
+
     with progress.task("Preparing account, sub-IDs and runtime"), progress.external_output():
         entry, config_dir, unit_dir = _prepare_account(instance, platform, paths)
+
     pending = config_dir / ".reconcile.pending"
 
     def mark_pending() -> None:
@@ -1162,18 +1239,24 @@ def _reconcile_impl(
         files_changed, unit_changed = _write_configuration(
             instance, platform, entry, config_dir, unit_dir, mark_pending
         )
+
     retry_pending = pending.exists()
     with progress.task("Preparing user services"), progress.external_output():
         if unit_changed or retry_pending:
             user_systemctl(entry, platform, "daemon-reload")
+
         user_systemctl(entry, platform, "enable", "--now", "podman.socket")
+
     with progress.task("Preparing manager image"):
         image_pulled = _ensure_manager_image(instance, platform, entry, mark_pending, progress)
+
     with progress.task("Converging Runner service"), progress.external_output():
         service_started, manager_drift = _converge_service(
             instance, platform, entry, mark_pending, restart=retry_pending or image_pulled
         )
+
     remove_managed_file(pending)
+
     return (
         retry_pending
         or files_changed
@@ -1204,10 +1287,12 @@ def _prepare_account(
             paths.subgid, entry.pw_name, account["subGid"], aliases=(str(entry.pw_uid),)
         )
         run([platform["loginctl"], "enable-linger", entry.pw_name], public=True)
+
     run([platform["systemctl"], "start", f"user@{entry.pw_uid}.service"], public=True)
     wait_for_path(paths.runtime / str(entry.pw_uid) / "bus")
     verify_rootless_podman(entry, platform)
     config_dir, _, unit_dir = ensure_directories(entry)
+
     return entry, config_dir, unit_dir
 
 
@@ -1258,6 +1343,7 @@ def _write_configuration(
         render_service(instance, platform),
         mark_pending,
     )
+
     return template_changed or config_changed, unit_changed
 
 
@@ -1299,8 +1385,10 @@ def _ensure_manager_image(
     )
     if exists.returncode == 0:
         return False
+
     if exists.returncode != PODMAN_IMAGE_MISSING:
         raise RunnerError("unable to inspect the Runner manager image")
+
     mark_pending()
     with progress.external_output():
         run_as(
@@ -1310,6 +1398,7 @@ def _ensure_manager_image(
             public=True,
             timeout=PULL_TIMEOUT,
         )
+
     return True
 
 
@@ -1332,10 +1421,12 @@ def _converge_service(
     drift = active and inspect_manager(instance, platform, entry) != "matches-declaration"
     if drift:
         mark_pending()
+
     if not active:
         user_systemctl(entry, platform, "start", unit)
     elif restart or drift:
         user_systemctl(entry, platform, "restart", unit)
+
     return not active, drift
 
 
@@ -1380,16 +1471,20 @@ def _register_impl(
     token = os.environ.get("GITLAB_RUNNER_TOKEN", "")
     if not (token.startswith("glrt-") or token.startswith("glrtr-")):
         raise RunnerError("GITLAB_RUNNER_TOKEN must contain a Runner authentication token")
+
     try:
         entry = pwd.getpwnam(instance["account"]["user"])
     except KeyError as error:
         raise RunnerError("reconcile the Runner instance before registration") from error
+
     metadata = registration_metadata(runner_config(entry))
     if "token" in metadata:
         if metadata["token"] != token:
             raise RunnerError("the dedicated stack already contains a different registration")
+
         reconcile(instance, platform, progress=progress)
         verify(instance, platform, progress=progress)
+
         return
 
     service_name = instance["runner"]["serviceName"]
@@ -1410,8 +1505,10 @@ def _register_impl(
             check=False,
             timeout=120,
         )
+
     if result.returncode != 0:
         raise RunnerError("Runner registration failed; output was suppressed to protect the token")
+
     reconcile(instance, platform, progress=progress)
     verify(instance, platform, progress=progress)
 
@@ -1462,6 +1559,7 @@ def validate_job_network(
         dns = instance["network"].get("dns")
         if dns:
             command.extend(["--dns", dns])
+
         ca_certificate = instance["gitlab"].get("caCertificate")
         if ca_certificate:
             manager_certificate = (
@@ -1470,6 +1568,7 @@ def validate_job_network(
                 / f"{gitlab_hostname(instance)}.crt"
             )
             command.extend(["--volume", f"{manager_certificate}:/tmp/runner-ca.crt:ro,Z"])
+
         command.extend(
             [
                 instance["validation"]["image"],
@@ -1484,6 +1583,7 @@ def validate_job_network(
         )
         if ca_certificate:
             command.extend(["--cacert", "/tmp/runner-ca.crt"])
+
         command.append(instance["gitlab"]["healthUrl"])
         result = run_as(
             entry,
@@ -1544,6 +1644,7 @@ def inspect_manager(
     )
     if result.returncode != 0:
         return "absent"
+
     image = selected_probe(
         [
             platform["podman"],
@@ -1560,6 +1661,7 @@ def inspect_manager(
         )
     except (ValueError, TypeError):
         matches = False
+
     return "matches-declaration" if matches else "drifted"
 
 
@@ -1573,11 +1675,13 @@ def _verify_impl(instance: dict[str, Any], platform: dict[str, str], *, progress
         socket_path = DEFAULT_PATHS.runtime / str(entry.pw_uid) / "podman/podman.sock"
         if not socket_path.exists() or not stat.S_ISSOCK(socket_path.stat().st_mode):
             raise RunnerError(f"rootless Podman socket is unavailable for {entry.pw_name}")
+
     service_name = instance["runner"]["serviceName"]
     with progress.task("Checking registration and service"):
         metadata = registration_metadata(runner_config(entry))
         if "token" not in metadata:
             raise RunnerError("the dedicated Runner stack is not registered")
+
         run_as(
             entry,
             [platform["systemctl"], "--user", "is-active", f"{service_name}.service"],
@@ -1586,6 +1690,7 @@ def _verify_impl(instance: dict[str, Any], platform: dict[str, str], *, progress
         )
         if inspect_manager(instance, platform, entry) != "matches-declaration":
             raise RunnerError("Runner manager does not match declared image, mounts or isolation")
+
     with progress.task("Checking GitLab verification"):
         runner_help = run_as(
             entry,
@@ -1608,14 +1713,17 @@ def _verify_impl(instance: dict[str, Any], platform: dict[str, str], *, progress
                 platform=platform,
                 capture=True,
             )
+
         run_as(
             entry,
             [platform["podman"], "exec", service_name, "gitlab-runner", "verify"],
             platform=platform,
             capture=True,
         )
+
     with progress.task("Checking GitLab health"):
         run(health_command(instance, platform), capture=True, public=True)
+
     with progress.task("Checking disposable job network"), progress.external_output():
         validate_job_network(instance, platform, entry)
 
@@ -1629,6 +1737,7 @@ def subordinate_range_matches(
     """
     if desired is None:
         return False
+
     try:
         return inspect_subordinate_range(path, user, desired, aliases=aliases)
     except RunnerError:
@@ -1664,7 +1773,9 @@ def _status_impl(
                 f"{instance_name}: account=missing, subids=missing, socket=missing, "
                 "service=unavailable, container=absent, registration=absent"
             )
+
         return
+
     environment = {"PATH": platform["path"], **session_environment(entry, paths.runtime)}
     result = run(
         [
@@ -1689,6 +1800,7 @@ def _status_impl(
         )
     except RunnerError:
         registered = "invalid"
+
     socket_path = paths.runtime / str(entry.pw_uid) / "podman/podman.sock"
     socket_state = (
         "present"

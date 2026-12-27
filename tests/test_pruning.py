@@ -91,8 +91,10 @@ class PodmanStore:
     def resolve(self, reference: str) -> str | None:
         if reference in self.images:
             return reference
+
         if self.digests.get(reference) in self.images:
             return self.digests[reference]
+
         return next((i for i, image in self.images.items() if reference in image["names"]), None)
 
     def run(self, argv, **kwargs):
@@ -108,8 +110,10 @@ class PodmanStore:
                 if c["running"]
             ]
             return self.done(argv, 0, json.dumps(running))
+
         if command[0] in ("volume", "unshare"):
             return self.volume_command(argv, command)
+
         return self.image_command(argv, command)
 
     def image_command(self, argv, command: list[str]):
@@ -118,15 +122,21 @@ class PodmanStore:
             listing = [self.listed(i) for i in self.images for _ in self.images[i]["names"] or [i]]
             for change in self.after_listing:
                 change()
+
             self.after_listing = []
+
             return self.done(argv, 0, json.dumps(listing))
+
         if command[:4] == ["image", "inspect", "--format", "{{.Id}}"] and len(command) == 5:
             found = self.resolve(command[4])
             if found is None:
                 return self.done(argv, 125, "", "Error: image not known")
+
             return self.done(argv, 0, found + "\n")
+
         if command[:1] == ["rmi"]:
             return self.done(argv, self.rmi(command[1:]))
+
         raise AssertionError(f"unexpected native command: {command}")
 
     def volume_command(self, argv, command: list[str]):
@@ -144,12 +154,17 @@ class PodmanStore:
             ]
             for change in self.after_volume_listing:
                 change()
+
             self.after_volume_listing = []
+
             return self.done(argv, 0, json.dumps(listing))
+
         if command[:2] == ["unshare", PLATFORMS["arch"]["find"]]:
             return self.find(argv, command[2:])
+
         if command[:2] == ["volume", "rm"]:
             return self.done(argv, self.volume_rm(command[2:]))
+
         raise AssertionError(f"unexpected native command: {command}")
 
     def find(self, argv, args: list[str]):
@@ -166,9 +181,11 @@ class PodmanStore:
             if name not in self.volumes or start in self.unreadable:
                 status, errors = 1, errors + f"find: '{start}': failed\n"
                 continue
+
             for entry, ctime in self.volumes[name]["entries"].items():
                 if ctime > cutoff:
                     return self.done(argv, status, start + entry + "\n", errors)
+
         return self.done(argv, status, "", errors)
 
     def volume_rm(self, names: list[str]) -> int:
@@ -178,16 +195,22 @@ class PodmanStore:
                 self.containers = {
                     k: c for k, c in self.containers.items() if name not in c.get("volumes", ())
                 }
+
             return 0
+
         assert len(names) == 1, names
         name = names[0]
         if name in self.volume_failures:
             return self.volume_failures[name]
+
         if name not in self.volumes:
             return 1
+
         if any(name in c.get("volumes", ()) for c in self.containers.values()):
             return 2
+
         del self.volumes[name]
+
         return 0
 
     def listed(self, key: str) -> dict:
@@ -201,6 +224,7 @@ class PodmanStore:
         }
         if names:
             entry["Names"] = list(names)
+
         return entry
 
     def rmi(self, references: list[str]) -> int:
@@ -212,13 +236,16 @@ class PodmanStore:
                         k: c for k, c in self.containers.items() if c.get("image") != found
                     }
                     del self.images[found]
+
             return 0
+
         status = 0
         for reference in references:
             found = self.resolve(reference)
             if found is None:
                 status = max(status, 1)
                 continue
+
             names = self.images[found]["names"]
             if reference == found and len(names) > 1:
                 status = max(status, 125)
@@ -228,6 +255,7 @@ class PodmanStore:
                 status = max(status, 2)
             else:
                 self.delete(found)
+
         return status
 
     def delete(self, image: str) -> None:
@@ -301,7 +329,9 @@ class PruneCase(unittest.TestCase):
             self.assertRaises(SystemExit) as exited,
         ):
             cli.main_cli()
+
         self.assertEqual(exited.exception.code, expected, stderr.getvalue())
+
         return stdout.getvalue(), stderr.getvalue()
 
 
@@ -396,6 +426,7 @@ class PruneImagesTests(PruneCase):
     def test_prune_fails_while_another_operation_holds_the_lock(self):
         with self.hold_lock():
             _, stderr = self.invoke(expected=1)
+
         self.assertEqual(
             stderr,
             f"runnerctl: another Runner operation is already running (lock {self.lock_path})\n",
@@ -420,6 +451,7 @@ class PruneVolumesTests(PruneCase):
         self.a = [volume("1", "c"), volume("1", "b")]
         for name in self.a:
             store.add_volume(name, self.old, self.old)
+
         self.b = [volume("1", "c", False), volume("1", "b", False)]
         store.add_volume(self.b[0], self.old)
         store.add_volume(self.b[1], self.old, self.young)
@@ -431,6 +463,7 @@ class PruneVolumesTests(PruneCase):
         self.d = [volume("3", "c"), volume("3", "b")]
         for name in self.d:
             store.add_volume(name, self.old)
+
         store.containers["stopped"] = {"name": JOB, "volumes": list(self.d), "running": False}
         # (e) a single idle cache volume without labels, and (f) a labeled volume of another name.
         self.e = [volume("4", "c")]
@@ -442,6 +475,7 @@ class PruneVolumesTests(PruneCase):
         self.g = [volume("7", "c"), volume("7", "b")]
         for name in self.g:
             store.add_volume(name, now - 14 * DAY + 3600)
+
         self.h = [volume("8", "c"), volume("8", "b")]
         for name in self.h:
             store.add_volume(name, now - 14 * DAY - 3600)
@@ -471,8 +505,10 @@ class PruneVolumesTests(PruneCase):
         idle, used = [volume("5", "c"), volume("5", "b")], [volume("6", "c"), volume("6", "b")]
         for name in idle:
             store.add_volume(name, now - 180)
+
         for name in used:
             store.add_volume(name, now - 180, now - 60)
+
         stdout, _ = self.invoke("--idle-minutes", "2")
         self.assertEqual(self.remaining(), set(used))
         self.assertEqual(stdout, "frontend: pruned 2 volumes\n")
@@ -531,6 +567,7 @@ class PruneVolumesTests(PruneCase):
     def test_prune_fails_while_another_operation_holds_the_lock(self):
         with self.hold_lock():
             _, stderr = self.invoke(expected=1)
+
         self.assertEqual(
             stderr,
             f"runnerctl: another Runner operation is already running (lock {self.lock_path})\n",

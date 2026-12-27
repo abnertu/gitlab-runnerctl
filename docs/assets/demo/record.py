@@ -90,6 +90,7 @@ def story(version: str) -> tuple[Beat, ...]:
         "frontend: account=present, subids=ok, socket=present, service=active,"
         " container=matches-declaration, registration=absent"
     )
+
     return (
         Beat("runnerctl --version", shows=(f"runnerctl {version}",)),
         Beat("alias rc='sudo runnerctl -c frontend.toml -c dotnet.toml'"),
@@ -118,6 +119,7 @@ def run(
 ) -> subprocess.CompletedProcess[bytes]:
     """Run one command; its output goes to the terminal unless captured."""
     data = stdin.encode() if isinstance(stdin, str) else stdin
+
     return subprocess.run(
         command,
         input=data,
@@ -153,6 +155,7 @@ class Guest:
         """Run a Bash script in the guest and return its output."""
         command = f"bash -euo pipefail -c {shlex.quote(script)}"
         result = run(*self.ssh(), command, stdin=stdin, capture=True, check=check)
+
         return result.stdout.decode()
 
     def wait(self) -> None:
@@ -160,9 +163,11 @@ class Guest:
         for _ in range(90):
             if run(*self.ssh(), "true", capture=True, check=False).returncode == 0:
                 break
+
             time.sleep(2)
         else:
             raise Rejected("The guest did not answer on SSH")
+
         self.sh("cloud-init status --wait >/dev/null", check=False)
         state = self.sh("systemctl is-system-running --wait", check=False).strip()
         if state not in ("running", "degraded"):
@@ -175,6 +180,7 @@ def booted(disk: Path, log: Path) -> Generator[tuple[Guest, subprocess.Popen[byt
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port: int = probe.getsockname()[1]
+
     process = subprocess.Popen(
         [
             *("qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host"),
@@ -210,9 +216,11 @@ def fetch_image(image: Path) -> None:
     listed = run("curl", "-fsSL", f"{IMAGE_URL}.SHA256", capture=True).stdout.decode()
     with partial.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
+
     if digest != listed.split()[0]:
         partial.unlink()
         raise Rejected("The cloud image does not match its published SHA-256")
+
     partial.rename(image)
 
 
@@ -220,6 +228,7 @@ def write_seed(work: Path) -> None:
     """Create a throwaway SSH key and the cloud-init seed that trusts it."""
     for name in ("key", "key.pub"):
         (CACHE / name).unlink(missing_ok=True)
+
     run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "demo", "-f", str(CACHE / "key"))
     seed = work / "seed"
     seed.mkdir()
@@ -235,6 +244,7 @@ def build_base(work: Path) -> None:
     image = CACHE / "arch.qcow2"
     if not image.is_file():
         fetch_image(image)
+
     write_seed(work)
     building = CACHE / "base.building.qcow2"
     overlay(image, building)
@@ -242,6 +252,7 @@ def build_base(work: Path) -> None:
         guest.sh(f"sudo bash -euo pipefail -c {shlex.quote(BASE_ROOT)}")
         guest.sh("sudo systemctl poweroff", check=False)
         process.wait(timeout=180)
+
     building.rename(CACHE / "base.qcow2")
 
 
@@ -273,11 +284,13 @@ def typed_commands(tape: str) -> list[str]:
             if not entered:
                 if line != ENTER or not hidden:
                     raise Rejected("The tape must enter the guest first, hidden")
+
                 entered = True
             elif match is None or hidden != (match[1] == "clear"):
                 raise Rejected(f"Unsupported typed text in the tape: {line}")
             elif not hidden:
                 commands.append(match[1])
+
     return commands
 
 
@@ -285,10 +298,12 @@ def source_commit(rehearse: bool) -> str:
     """The commit to record: a clean tree whose HEAD is on origin/main."""
     if git("status", "--porcelain"):
         raise Rejected("The worktree is dirty; commit first")
+
     ancestor = ("merge-base", "--is-ancestor", "HEAD", "origin/main")
     pushed = run("git", "-C", str(REPO), *ancestor, capture=True, check=False)
     if pushed.returncode != 0 and not rehearse:
         raise Rejected("HEAD is not on origin/main; push the recorder first")
+
     return git("rev-parse", "HEAD")
 
 
@@ -313,6 +328,7 @@ def render(guest: Guest, work: Path) -> Path:
     run("vhs", "--quiet", str(tape), env=environment)
     (work / "status").write_text(guest.sh("cat /home/demo/status"))
     run("ffmpeg", "-v", "error", "-y", "-i", str(frames), "-filter_complex", GIF_FILTER, str(gif))
+
     return gif
 
 
@@ -325,6 +341,7 @@ def clean(raw: str) -> str:
     for line in raw.replace("\r\n", "\n").split("\n"):
         parts = [part for part in line.split("\r") if part.strip()]
         lines.append(parts[-1].rstrip() if parts else "")
+
     return "\n".join(lines)
 
 
@@ -341,6 +358,7 @@ def identifiers(text: str, account: str, hostname: str) -> list[str]:
     found = list[str]()
     for pattern in patterns:
         found += [match[0] for match in re.finditer(pattern, text, re.IGNORECASE)]
+
     return found
 
 
@@ -351,6 +369,7 @@ def check_statuses(status: str, beats: tuple[Beat, ...]) -> None:
     ran = [(command, code) for code, command in recorded if command not in ("", "clear")]
     if [command for command, _ in ran] != [beat.command for beat in beats]:
         raise Rejected("The recorded commands differ from the tape")
+
     for (command, code), beat in zip(ran, beats, strict=True):
         if (code != "0") != beat.nonzero:
             raise Rejected(f"`{command}` ended with status {code}")
@@ -364,12 +383,15 @@ def check_story(text: str, beats: tuple[Beat, ...]) -> None:
             outputs.append((line[2:], []))
         elif outputs:
             outputs[-1][1].append(line.strip())
+
     if [command for command, _ in outputs] != [beat.command for beat in beats]:
         raise Rejected("The transcript commands differ from the tape")
+
     for (command, lines), beat in zip(outputs, beats, strict=True):
         rest = iter(lines)
         if not all(shown in rest for shown in beat.shows):
             raise Rejected(f"`{command}` did not show its expected output")
+
         changes = sum(1 for line in lines if re.match(r"[+~] ", line))
         if beat.changes is not None and changes != beat.changes:
             raise Rejected(f"`{command}` listed {changes} changes")
@@ -386,8 +408,10 @@ def check_budget(gif: Path) -> str:
     summary = f"demo.gif: {width}x{height}, {seconds:.1f} s, {size} bytes"
     if (width, height) != (WIDTH, HEIGHT):
         raise Rejected(f"{summary}; expected {WIDTH}x{HEIGHT}")
+
     if seconds > SECONDS or size > SIZE:
         raise Rejected(f"{summary}; the budget is {SECONDS} s and {SIZE} bytes")
+
     return summary
 
 
@@ -396,6 +420,7 @@ def record(work: Path, sha: str) -> Path:
     CACHE.mkdir(parents=True, exist_ok=True)
     if not (CACHE / "base.qcow2").is_file():
         build_base(work)
+
     # /tmp can be a tmpfs, where a disk counts as memory.
     disk = CACHE / f"run-{os.getpid()}.qcow2"
     overlay(CACHE / "base.qcow2", disk)
@@ -415,6 +440,7 @@ def check_recording(work: Path, gif: Path, beats: tuple[Beat, ...]) -> None:
     account = pwd.getpwuid(os.getuid()).pw_name
     if identifiers(text, account, socket.gethostname()):
         raise Rejected("A maintainer identifier reached the transcript")
+
     print(check_budget(gif))
 
 
@@ -440,12 +466,15 @@ def parse_args() -> tuple[Path | None, bool]:
     rehearse: bool = args.rehearse
     if rehearse and out is None:
         parser.error("--rehearse needs --out")
+
     tools = ("git", "qemu-system-x86_64", "qemu-img", "xorriso", "ssh", "ssh-keygen", "curl")
     for tool in (*tools, "tar", "script", "vhs", "ffmpeg", "ffprobe"):
         if not shutil.which(tool):
             parser.error(f"{tool} is not on PATH")
+
     if not os.access("/dev/kvm", os.R_OK | os.W_OK):
         parser.error("/dev/kvm is not usable by this account")
+
     return out, rehearse
 
 
@@ -456,6 +485,7 @@ def main() -> None:
     beats = story(version)
     if typed_commands((MEDIA / "demo.tape").read_text()) != [beat.command for beat in beats]:
         raise Rejected("demo.tape differs from its story")
+
     sha = source_commit(rehearse)
     with tempfile.TemporaryDirectory(prefix="runnerctl-demo-") as directory:
         work = Path(directory)
@@ -465,8 +495,10 @@ def main() -> None:
         finally:
             if out is not None:
                 keep(work, out)
+
         if not rehearse:
             shutil.copyfile(gif, ASSETS / "demo.gif")
+
     if rehearse:
         print(f"Rehearsed commit {sha}; nothing published")
     else:

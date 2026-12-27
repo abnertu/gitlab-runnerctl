@@ -61,16 +61,19 @@ class Host:
             self.provision(directory=certificates == "operator")
         elif certificates:
             self.certificates()
+
         self.platform = dict(f.platform)
         for name in ("loginctl", "systemctl", "curl", "trust", "userdel", "groupdel", "rm"):
             self.platform[name] = str(f.root / "bin" / name)
             if not (nixos and name in ("userdel", "groupdel")):
                 f.owned(f.root / "bin" / name, b"", 0o755)
+
         if nixos:
             # The executables stay in the fixture; only the account owner changes.
             self.platform |= {key: PLATFORMS["nixos"][key] for key in ("name", "accounts")}
             text = f.input.read_text()
             f.input.write_text(re.sub(r"(?m)^(uid|subordinate_id_start) = \d+\n", "", text))
+
         self.proc = self.paths.proc_root
         self.process(1, (0, 0, 0, 0))
         (self.proc / "1/mountinfo").write_text("21 1 0:20 / / rw - ext4 /dev/root rw\n")
@@ -160,6 +163,7 @@ class Host:
         self.record = operations.registry_record(self.directory)
         if directory:
             f.owned(self.directory, mode=0o755)
+
         self.copies.extend(policies[name].path for name in ("system_ca", "registry_ca"))
         self.root_owned |= {*self.copies, self.directory, self.record}
         write = operations.atomic_write
@@ -181,7 +185,9 @@ class Host:
         if result is not None and (path in self.root_owned or path in self.foreign):
             fields = list(result)
             fields[4:6] = [FOREIGN_UID, FOREIGN_UID] if path in self.foreign else [0, 0]
+
             return os.stat_result(fields)
+
         return result
 
     def process(self, pid, uids, *, state="S", tasks=None, ppid=1, task_state=None):
@@ -207,6 +213,7 @@ class Host:
         self.case.assertTrue(path.is_file())
         if self.registration == "invalid":
             raise operations.RunnerError("dedicated Runner config is invalid TOML")
+
         return dict(self.metadata) if self.registration == "present" else {}
 
     def sleep(self, seconds):
@@ -225,10 +232,13 @@ class Host:
         """Apply a failure, a timed host change or an inert result for `tool`."""
         if tool in self.failing:
             raise operations.RunnerError(f"command failed with exit code 1: {tool}")
+
         if tool in self.after:
             self.after.pop(tool)()
+
         if tool in self.inert:
             return subprocess.CompletedProcess(argv, 0, "", "")
+
         return None
 
     def run(self, argv, **kwargs):
@@ -238,6 +248,7 @@ class Host:
         intercepted = self.intercept(tool, argv)
         if intercepted is not None:
             return intercepted
+
         if tool == "loginctl" and argv[1] == "disable-linger":
             self.linger.unlink(missing_ok=True)
         elif tool == "loginctl":
@@ -248,6 +259,7 @@ class Host:
             del self.accounts[argv[-1]]
             if self.usergroups:
                 self.groups.pop(argv[-1], None)
+
             if "--remove" in argv:
                 shutil.rmtree(self.home)
         elif tool == "groupdel":
@@ -257,6 +269,7 @@ class Host:
                 argv[1:], ["--recursive", "--one-file-system", "--", str(self.home)]
             )
             shutil.rmtree(self.home)
+
         return subprocess.CompletedProcess(argv, 0, "", "")
 
     def invoke(self, *flags, expected=0):
@@ -273,9 +286,11 @@ class Host:
             self.case.assertRaises(SystemExit) as exited,
         ):
             cli.main_cli()
+
         self.case.assertEqual(exited.exception.code, expected, stderr.getvalue())
         self.case.assertNotIn(TOKEN, stdout.getvalue() + stderr.getvalue())
         self.case.assertNotIn(TOKEN, "".join(str(call.args[0]) for call in raw.call_args_list))
+
         return stdout.getvalue(), stderr.getvalue()
 
     def tools(self):
@@ -381,6 +396,7 @@ class RemovalTests(unittest.TestCase):
     def host(self, **kwargs) -> Host:
         host = Host(self, **kwargs)
         self.addCleanup(host.close)
+
         return host
 
     def test_preview_lists_every_item_and_changes_nothing(self):
@@ -583,6 +599,7 @@ class RemovalTests(unittest.TestCase):
         host = self.host(certificates="created")
         with mock.patch.object(operations, "withdraw_registry_directory", return_value=False):
             output, error = host.invoke("--yes", expected=1)
+
         self.assertNotIn("removed", output)
         self.assertIn(f"Runner removal left registry certificate directory {host.directory}", error)
 
@@ -594,8 +611,10 @@ class RemovalTests(unittest.TestCase):
         host.linger.unlink()
         for path in (host.paths.subuid, host.paths.subgid):
             path.write_text("")
+
         for path in host.copies:
             path.unlink()
+
         Path(host.platform["trust"]).unlink()
         output, _ = host.invoke("--yes")
         self.assertEqual(output, "frontend: removed\n")
@@ -609,11 +628,13 @@ class RemovalTests(unittest.TestCase):
         def refuse(path, *args, **kwargs):
             if path == operations.registry_staging(host.directory).name:
                 raise OSError("synthetic rmdir failure")
+
             return rmdir(path, *args, **kwargs)
 
         # Unprivileged tests cannot give the rewritten record to root.
         with mock.patch.object(os, "rmdir", side_effect=refuse), mock.patch.object(os, "fchown"):
             _, error = host.invoke("--yes", expected=1)
+
         self.assertIn(f"cannot remove registry certificate directory: {host.directory}", error)
         self.assertTrue(host.record.is_file())
         output, _ = host.invoke("--yes")
@@ -678,6 +699,7 @@ class RemovalTests(unittest.TestCase):
                 and Path(os.readlink(f"/proc/self/fd/{target}")) == host.directory
             ):
                 listings.append(target)
+
             return entries
 
         def inspected(path, *args, **kwargs):
@@ -687,6 +709,7 @@ class RemovalTests(unittest.TestCase):
             if path == host.record.name and len(listings) == 3 and not vanished:
                 vanished.append(path)
                 shutil.rmtree(host.directory)
+
             return result
 
         with (
@@ -694,6 +717,7 @@ class RemovalTests(unittest.TestCase):
             mock.patch.object(os, "stat", side_effect=inspected),
         ):
             output, _ = host.invoke("--yes")
+
         self.assertEqual(output, "frontend: removed\n")
         self.assertEqual(vanished, [host.record.name])
 
@@ -704,10 +728,12 @@ class RemovalTests(unittest.TestCase):
         def refuse(path, *args, **kwargs):
             if path == host.record.name:
                 raise PermissionError(errno.EPERM, "synthetic unlink failure")
+
             return unlink(path, *args, **kwargs)
 
         with mock.patch.object(os, "unlink", side_effect=refuse):
             _, error = host.invoke("--yes", expected=1)
+
         self.assertIn(f"cannot remove registry certificate directory: {host.directory}", error)
         self.assertTrue(host.record.is_file())
 
@@ -720,11 +746,13 @@ class RemovalTests(unittest.TestCase):
         def busy(path, *args, **kwargs):
             if path == staging.name:
                 raise OSError(errno.EBUSY, "synthetic rmdir failure")
+
             return rmdir(path, *args, **kwargs)
 
         def full(path, flags, *args, **kwargs):
             if path == host.record.name and flags & os.O_EXCL:
                 raise OSError(errno.ENOSPC, "synthetic full disk")
+
             return open_(path, flags, *args, **kwargs)
 
         with (
@@ -792,6 +820,7 @@ class RemovalTests(unittest.TestCase):
         host = self.host(certificates="created")
         with self.rmdir_then(host, FileNotFoundError(errno.ENOENT, "gone")):
             output, _ = host.invoke("--yes")
+
         self.assertEqual(output, "frontend: removed\n")
         self.assertFalse(host.directory.exists())
 
@@ -802,6 +831,7 @@ class RemovalTests(unittest.TestCase):
             mock.patch.object(os, "fchown"),
         ):
             _, error = host.invoke("--yes", expected=1)
+
         self.assertIn("cannot remove registry certificate directory", error)
         self.assertFalse(host.directory.exists())
 
@@ -812,10 +842,12 @@ class RemovalTests(unittest.TestCase):
         def refuse(path, *args, **kwargs):
             if path == operations.registry_staging(host.directory).name:
                 raise OSError(errno.EBUSY, "synthetic rmdir failure")
+
             return rmdir(path, *args, **kwargs)
 
         with mock.patch.object(os, "rmdir", side_effect=refuse), mock.patch.object(os, "fchown"):
             host.invoke("--yes", expected=1)
+
         self.assertIn("trust", host.tools())
 
     def test_removes_a_leftover_staging_directory(self):
@@ -890,6 +922,7 @@ class RemovalTests(unittest.TestCase):
         host = self.host()
         for path in (host.home / "gitlab-runner", host.home / ".config", host.home / ".local"):
             shutil.rmtree(path)
+
         host.linger.unlink()
         host.paths.subuid.write_text("")
         host.paths.subgid.unlink()
@@ -916,6 +949,7 @@ class RemovalTests(unittest.TestCase):
         host.groups[host.user] = grp.struct_group((host.user, "x", host.uid, []))
         for path in host.copies:
             path.unlink()
+
         output, _ = host.invoke("--yes")
         self.assertEqual(output, "frontend: removed\n")
         # The declared CA repeats the refresh that a crash may have skipped.
@@ -967,6 +1001,7 @@ class RemovalTests(unittest.TestCase):
         arguments = ("frontend", host.f.instance, host.platform)
         with self.assertRaisesRegex(operations.RunnerError, "cannot read declared public CA"):
             operations.remove(*arguments, yes=True, keep_gitlab=False)
+
         self.assertEqual(host.calls, [])
         self.assertEqual(operations.remove(*arguments, yes=True, keep_gitlab=True), "removed")
         self.assertNotIn("curl", host.tools())
@@ -1013,6 +1048,7 @@ class RemovalTests(unittest.TestCase):
         host.process(706, (host.uid,) * 4)
         for pid in (705, 706):
             host.fatal[pid] = set()
+
         _, error = host.invoke("--yes", expected=1)
         self.assertIn(f"2 processes of {host.user} did not exit", error)
         self.assertIn("zombies 705 (parent 4242) wait for their parents", error)
@@ -1044,6 +1080,7 @@ class RemovalTests(unittest.TestCase):
         # 999 vanished between the scan and the message.
         with self.assertRaises(operations.RunnerError) as failed:
             removal._raise_remaining(observed, [705, 711, 712, 999], "did not exit")
+
         message = str(failed.exception)
         self.assertTrue(message.startswith(f"3 processes of {host.user} did not exit"))
         self.assertIn("zombies 705 (parent 4242) wait", message)
@@ -1156,6 +1193,7 @@ class RemovalTests(unittest.TestCase):
         for pid in (700, 701):
             host.process(pid, (host.uid,) * 4)
             host.fatal[pid] = set()
+
         _, error = host.invoke("--yes", expected=1)
         self.assertIn(f"2 processes of {host.user} did not exit", error)
         self.assertEqual(host.sleeps, removal.POLLS - 1)
@@ -1170,7 +1208,9 @@ class RemovalTests(unittest.TestCase):
         def pidfd_open(pid):
             if pid == 3:
                 raise ProcessLookupError
+
             opened.append(100 + pid)
+
             return 100 + pid
 
         def send(descriptor, sig):
@@ -1189,6 +1229,7 @@ class RemovalTests(unittest.TestCase):
             removal.signal_process(4, signal.SIGTERM, lambda _: True)
             with self.assertRaises(RuntimeError):
                 removal.signal_process(5, signal.SIGTERM, mock.Mock(side_effect=RuntimeError))
+
         self.assertEqual(sent, [(101, signal.SIGTERM), (104, signal.SIGTERM)])
         self.assertEqual(closed, opened)
         self.assertEqual(opened, [101, 102, 104, 105])
@@ -1249,6 +1290,7 @@ class RemovalTests(unittest.TestCase):
             self.assertEqual(native.call_args.kwargs["input"], secret)
             with self.assertRaises(operations.RunnerError) as failed:
                 REAL_RUN(["/fixture/curl"], input=secret, public=True)
+
         self.assertNotIn(secret, str(failed.exception))
         expired = subprocess.TimeoutExpired(["/fixture/curl"], 300, output="", stderr="")
         with (
@@ -1256,6 +1298,7 @@ class RemovalTests(unittest.TestCase):
             self.assertRaises(operations.RunnerError) as timed_out,
         ):
             REAL_RUN(["/fixture/curl"], input=secret, public=True)
+
         self.assertNotIn(secret, str(timed_out.exception))
 
 
