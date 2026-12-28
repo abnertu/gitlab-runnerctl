@@ -1132,7 +1132,17 @@ def health_command(instance: dict[str, Any], platform: dict[str, str]) -> list[s
 def check_prerequisites(instance: dict[str, Any], platform: dict[str, str]) -> None:
     """Raise `RunnerError` unless the host has every executable and interface."""
     required_interface_is_up(instance["network"].get("requiredInterface"), platform["ip"])
-    tools = ["curl", "env", "podman", "ip", "aardvarkDns", "passwd", "setpriv", "systemctl"]
+    tools = [
+        "curl",
+        "env",
+        "podman",
+        "ip",
+        "aardvarkDns",
+        "passwd",
+        "setpriv",
+        "systemctl",
+        "timeout",
+    ]
     if platform["accounts"] != "host":
         tools += ["useradd", "usermod", "loginctl"]
 

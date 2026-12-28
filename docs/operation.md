@@ -41,6 +41,11 @@ Run `reconcile <instance>` to converge the instance. It does these steps in orde
 5. It prepares the manager image.
 6. It converges the Runner service.
 
+A changed configuration, unit or manager image restarts the service. The manager then has 30 seconds to finish its job.
+Before each start of the manager, the unit removes the job containers of the manager before it, because no new manager continues their jobs.
+This also applies to a crash of the manager and to a reboot. The cache volumes stay.
+A failed removal does not stop the start. The journal of the user unit shows it.
+
 It prints `<instance>: changed` or `<instance>: unchanged`.
 Before that line, stdout has one `keep` line for each CA copy or directory of an [old GitLab host](removal.md#old-gitlab-host) that stays.
 Each line gives the paths and the reason. `plan` shows the same lines with the kind `-`.

@@ -252,6 +252,16 @@ pkgs.testers.runNixOSTest {
             for name in NAMES:
                 assert user_manager(name) == managers[name], (generation, name)
                 wait_for_job(name)
+                # A restart of the manager leaves no container of its old job.
+                assert len(containers(name, f"{MANAGED} --filter name=-build$")) == 1
+
+    with subtest("A manager that crashed leaves no container of its job"):
+        old = wait_for_job("frontend")
+        add_dependent("frontend", old)
+        machine.succeed(account("frontend", "podman kill gitlab-runner-frontend"))
+        gone = f"podman ps --all --quiet --filter id={old}"
+        machine.wait_until_succeeds(f"test -z \"$({account('frontend', gone)})\"", timeout=120)
+        wait_for_job("frontend")
 
     with subtest("A dropped instance ends with its job, and the other one runs on"):
         ended = wait_for_job("dotnet")
@@ -316,12 +326,13 @@ pkgs.testers.runNixOSTest {
         assert switch("base") == 0
 
     with subtest("A reboot withdraws nothing"):
-        job = wait_for_job("frontend")
+        old = wait_for_job("frontend")
         machine.shutdown()
         machine.start()
         machine.wait_for_unit("gitlab-runnerctl.service")
-        assert job in containers("frontend", "--all")
-        # The user manager stops at the same time, so the state above can hide a withdrawal.
+        wait_for_job("frontend")
+        assert old not in containers("frontend", "--all")
+        # The user manager stops at the same time, so the state of the Runner can hide a withdrawal.
         unit = "gitlab-runnerctl-instance-frontend.service"
         machine.succeed(f"journalctl --boot=-1 --unit {unit} --grep 'keep the Runner'")
         machine.succeed("systemctl is-active gitlab-runnerctl-instance-frontend.service")

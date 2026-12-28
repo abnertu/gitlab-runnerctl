@@ -372,6 +372,7 @@ def render_service(instance: dict[str, Any], platform: dict[str, str]) -> str:
     dns = instance["network"]["dns"]
     podman = platform["podman"]
     service = runner["serviceName"]
+    remove_jobs = " ".join(remove_job_containers_command(podman))
     runtime = f"/run/user/{account['uid']}"
     root = f"{account['home']}/gitlab-runner"
     lines = [
@@ -386,6 +387,9 @@ def render_service(instance: dict[str, Any], platform: dict[str, str]) -> str:
         f"Environment=XDG_RUNTIME_DIR={runtime}",
         f"Environment=DBUS_SESSION_BUS_ADDRESS=unix:path={runtime}/bus",
         f"ExecStartPre=-{podman} rm --force {service}",
+        # systemd ignores a failure of this command, but not a timeout of its own.
+        *[f"ExecStartPre=-{platform['timeout']} --kill-after=5 60 {remove_jobs}"]
+        * JOB_REMOVAL_PASSES,
         f"ExecStart={podman} run \\",
         "  --rm \\",
         f"  --name {service} \\",

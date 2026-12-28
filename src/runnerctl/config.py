@@ -74,6 +74,7 @@ _EXECUTABLES = (
     "setpriv",
     "loginctl",
     "systemctl",
+    "timeout",
 )
 NIXOS_SYSTEM = "/run/current-system/sw/bin"
 PLATFORMS: dict[str, dict[str, str]] = {
