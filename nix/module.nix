@@ -111,6 +111,79 @@ let
     exit "$failed"
   '';
 
+  # A rename of this unit withdraws and restarts each Runner once on the next switch.
+  instanceService = name: "gitlab-runnerctl-instance-${name}";
+  instanceUnits = map (name: "${instanceService name}.service") (lib.attrNames cfg.instances);
+
+  # Withdraw the Runner of the account $1. switch-to-configuration stops the unit of
+  # a dropped instance before it removes the account, with the script of the old generation.
+  withdraw = lib.getExe (
+    pkgs.writeShellApplication {
+      name = "gitlab-runnerctl-withdraw";
+      runtimeInputs = [
+        config.systemd.package
+        config.virtualisation.podman.package
+        pkgs.coreutils
+        pkgs.util-linux
+      ];
+      text = ''
+        user=$1
+        unit=$user.service
+
+        # The unit also stops at a shutdown, where the instance stays declared.
+        # `is-system-running` exits with status 1 for a degraded system, so only its answer counts.
+        state=$(systemctl is-system-running) || true
+        case "$state" in
+          running | degraded | starting) ;;
+          *)
+            echo "$user: keep the Runner, the system state is '$state'"
+            exit 0
+            ;;
+        esac
+
+        uid=$(id -u "$user")
+        gid=$(id -g "$user")
+        failed=0
+
+        as_account() {
+          setpriv --reuid "$uid" --regid "$gid" --init-groups env --chdir=/ \
+            HOME="/home/$user" \
+            PATH="/run/wrappers/bin:$PATH" \
+            XDG_RUNTIME_DIR="/run/user/$uid" \
+            DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+            "$@"
+        }
+
+        # `runnerctl remove` already ended the user manager and deleted the home.
+        if systemctl --quiet is-active "user@$uid.service"; then
+          # A command that hangs must leave time for the steps below, so each has a limit.
+          as_account timeout --kill-after=5 60 \
+            systemctl --user disable --now "$unit" podman.socket || failed=1
+          # The same command and passes as remove_job_containers_command in model.py.
+          remove_jobs="podman rm --force --ignore --time 10 --filter label=com.gitlab.gitlab-runner.managed=true"
+          as_account timeout --kill-after=5 45 "$BASH" -c "$remove_jobs || $remove_jobs" || failed=1
+        fi
+
+        # These two steps end each process of the account, whatever failed above.
+        loginctl disable-linger "$user" || failed=1
+        systemctl stop "user@$uid.service" || failed=1
+
+        # logind lists the user for about 10 seconds more. switch-to-configuration
+        # fails when it reloads the units of a listed user without a runtime directory.
+        for _ in $(seq 200); do
+          loginctl show-user "$uid" >/dev/null 2>&1 || break
+          sleep 0.1
+        done
+
+        if [ "$failed" = 1 ]; then
+          echo "$user: the withdrawal did not complete" >&2
+        fi
+
+        exit "$failed"
+      '';
+    }
+  );
+
   instanceModule = {
     options = {
       template = mkOption {
@@ -233,45 +306,76 @@ in
 
     environment.systemPackages = [ runnerctl ];
 
-    # One unit reconciles the instances in turn: the runnerctl lock does not wait.
-    systemd.services.gitlab-runnerctl = {
-      description = "Reconcile the GitLab Runner instances";
-      wantedBy = [ "multi-user.target" ];
-      wants = [ "network-online.target" ];
-      after = [
-        "network-online.target"
-        "linger-users.service"
-      ];
-      restartTriggers = [ cfg.package ] ++ lib.optional (cfg.instances != { }) validated;
+    # The unit of an instance does its work when it stops: see `withdraw`.
+    systemd.services =
+      mapAttrs' (
+        name: _:
+        nameValuePair (instanceService name) {
+          description = "Withdraw the GitLab Runner instance ${name} when it is no longer declared";
+          wantedBy = [ "multi-user.target" ];
+          # A start of linger-users waits until a withdrawal ended.
+          before = [ "linger-users.service" ];
+          restartIfChanged = false;
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ExecStart = lib.getExe' pkgs.coreutils "true";
+            ExecStop = "${withdraw} ${account name}";
+            # More than the limits of the steps together: 115 s for the commands of the
+            # account, 120 s for the user manager and 20 s for logind.
+            TimeoutStopSec = 300;
+          };
+        }
+      ) cfg.instances
+      // {
+        # One unit reconciles the instances in turn: the runnerctl lock does not wait.
+        gitlab-runnerctl = {
+          description = "Reconcile the GitLab Runner instances";
+          wantedBy = [ "multi-user.target" ];
+          # A withdrawal ends linger, and only linger-users brings it back.
+          wants = [
+            "network-online.target"
+            "linger-users.service"
+          ];
+          # A stop of an instance unit withdraws its Runner. The requirement stops this
+          # unit too, so the next switch or start brings a declared instance back.
+          requires = instanceUnits;
+          after = [
+            "network-online.target"
+            "linger-users.service"
+          ]
+          ++ instanceUnits;
+          restartTriggers = [ cfg.package ] ++ lib.optional (cfg.instances != { }) validated;
 
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+          };
+
+          # A running prune holds the lock, so wait for it. The wait is not an
+          # ordering dependency: the prune unit is ordered after this one.
+          script = ''
+            while [ "$(${systemctl} show --property=ActiveState --value ${pruneUnit})" = activating ]; do
+              sleep 1
+            done
+
+            ${eachInstance [ "reconcile" ]}
+          '';
+        };
+
+        # Each store keeps every image that a job pulled and every cache volume of a project.
+        # Prune the undeclared images and the idle cache volumes weekly.
+        gitlab-runnerctl-prune = {
+          description = "Prune the images and cache volumes of the GitLab Runner instances";
+          # A prune that the timer catches up at boot waits for the reconcile.
+          after = [ "gitlab-runnerctl.service" ];
+          serviceConfig.Type = "oneshot";
+          script = eachInstance [
+            "prune-images"
+            "prune-volumes"
+          ];
+        };
       };
-
-      # A running prune holds the lock, so wait for it. The wait is not an
-      # ordering dependency: the prune unit is ordered after this one.
-      script = ''
-        while [ "$(${systemctl} show --property=ActiveState --value ${pruneUnit})" = activating ]; do
-          sleep 1
-        done
-
-        ${eachInstance [ "reconcile" ]}
-      '';
-    };
-
-    # Each store keeps every image that a job pulled and every cache volume of a project.
-    # Prune the undeclared images and the idle cache volumes weekly.
-    systemd.services.gitlab-runnerctl-prune = {
-      description = "Prune the images and cache volumes of the GitLab Runner instances";
-      # A prune that the timer catches up at boot waits for the reconcile.
-      after = [ "gitlab-runnerctl.service" ];
-      serviceConfig.Type = "oneshot";
-      script = eachInstance [
-        "prune-images"
-        "prune-volumes"
-      ];
-    };
 
     systemd.timers.gitlab-runnerctl-prune = {
       description = "Prune the images and cache volumes of the GitLab Runner instances weekly";

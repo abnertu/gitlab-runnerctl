@@ -72,6 +72,36 @@ The build runs `runnerctl validate` on all instance files. An invalid instance s
 
 Read the result with `journalctl -u gitlab-runnerctl`.
 
+## Drop an instance
+
+Drop an instance from the configuration to stop its Runner and keep its data.
+Pause the runner in GitLab and wait for its jobs first. A running job is lost.
+Then run `nixos-rebuild switch`. You can also drop the whole module in one switch.
+
+Each instance has the unit `gitlab-runnerctl-instance-<name>.service`. The switch stops the unit of a dropped instance. This stop does these steps:
+
+- It disables and stops the Runner service and the Podman socket.
+- It removes the job containers, running or exited.
+- It disables linger and stops the user manager, which ends each process of the account.
+
+The home stays, with the registration, the images and the volumes. NixOS then removes the account and keeps its UID.
+Declare the instance again to start it with the same UID, sub-ID ranges and registration.
+To delete the data and the GitLab runner too, [remove the instance](#remove-an-instance).
+
+Each step has a time limit. A step that fails or hangs does not stop the next step. The switch does not report the failure and exits with status 0.
+Read the result with `journalctl -u gitlab-runnerctl-instance-<name>`.
+Only a failed stop of the user manager can leave a process.
+
+These limits apply:
+
+- The generation that you switch from must have the units. Upgrade from v0.11.0 or older first. Drop the instance in a later switch.
+- A switch to a generation without the units stops and starts each Runner. A rollback to v0.11.0 or older is such a switch.
+- `systemctl stop` of the unit also stops the Runner. The next switch or boot starts a declared instance again. `systemctl start gitlab-runnerctl` does the same.
+- `systemctl isolate` to a target without the unit also stops the Runner. It starts again with `multi-user.target`.
+- A shutdown does not withdraw an instance.
+- With `services.userborn`, `nixos-rebuild boot` does not withdraw an instance: its Runner starts at the next boot. Use `nixos-rebuild switch` to drop it.
+- With `services.userborn`, a new account gets no sub-ID range, so `reconcile` stops. `systemd.sysusers` is not tested.
+
 ## Prune images and cache volumes
 
 The timer `gitlab-runnerctl-prune.timer` starts `gitlab-runnerctl-prune.service` once a week.
@@ -102,6 +132,7 @@ sudo runnerctl verify frontend
 
 ## Remove an instance
 
+`remove` deletes the data of an instance and its runner in GitLab.
 Remove an instance before you drop its declaration:
 
 ```bash
@@ -130,7 +161,7 @@ Then remove the instance.
 The `nixos` platform refuses these operations before any change:
 
 - `gitlab.ca_certificate`. Trust the CA in the NixOS configuration. An assertion rejects it at build time.
-- `purge`. A switch or a boot starts a declared instance again. To remove an instance, see [Remove an instance](#remove-an-instance).
+- `purge`. A switch or a boot starts a declared instance again. [Drop the instance](#drop-an-instance) or [remove it](#remove-an-instance).
 
 NixOS keeps each UID in `/var/lib/nixos/uid-map`. Keep that directory with `/home` in your backups.
 If an account gets a new UID, its home has a foreign owner, and `reconcile` stops.

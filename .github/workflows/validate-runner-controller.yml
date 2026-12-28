@@ -26,14 +26,21 @@ jobs:
   validate_runner_controller:
     name: Validate runnerctl on x86_64-linux
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Check Out the Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      # The NixOS withdrawal check runs a VM. Without KVM it cannot run.
+      - name: Enable KVM for the Test VM
+        run: |
+          test -c /dev/kvm
+          sudo chmod 0666 /dev/kvm
       - name: Install Nix
         uses: cachix/install-nix-action@b85815f71a6de0ddee80b8a80a98d43f4bcc66c7 # v31
+        with:
+          extra_nix_config: system-features = nixos-test benchmark big-parallel kvm
       - name: Run the Flake Checks
         run: nix flake check --no-update-lock-file --print-build-logs

@@ -9,6 +9,7 @@ gitlab-runnerctl converges dedicated rootless Podman GitLab Runner instances on 
 - Use only the lock `/run/lock/runnerctl.lock`, with the label `Runner operation`. Never share a lock with another tool.
 - Keep each instance on its own account, with `concurrent = 1`.
 - On the `nixos` platform, the NixOS configuration owns the account, its sub-ID ranges and linger. runnerctl only checks them.
+- On the `nixos` platform, the stop of `gitlab-runnerctl-instance-<name>.service` withdraws the instance. Keep its name stable, because a rename withdraws and restarts each Runner once.
 - Write the pending marker before the first trust, configuration, unit, image or service change of a `reconcile`. Account, sub-ID and user-manager preparation come before it, and they are idempotent.
 - The removal of a leftover registry directory of another GitLab host needs no marker. No service reads it, and its name or its record finds it again.
 - Clear the marker only after the service runs as declared.

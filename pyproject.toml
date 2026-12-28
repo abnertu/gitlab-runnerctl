@@ -62,7 +62,7 @@ ignore = ["E501"]
 max-complexity = 10
 
 [tool.pyright]
-include = ["src", "tests", "docs"]
+include = ["src", "tests", "docs", "nix"]
 pythonVersion = "3.13"
 typeCheckingMode = "strict"
 

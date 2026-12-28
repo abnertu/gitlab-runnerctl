@@ -238,7 +238,7 @@
               ''
                 cd ${./.}
                 ruff format --no-cache --check .
-                python scripts/blank-lines.py docs src tests
+                python scripts/blank-lines.py docs nix src tests
                 nixfmt --check flake.nix nix/*.nix
                 shfmt --diff docs/assets/demo/guest/*.sh
                 rumdl fmt --no-cache --check .
@@ -280,6 +280,10 @@
                 pyright --pythonpath ${python}/bin/python
                 touch "$out"
               '';
+        }
+        // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+          # CI runs on x86_64-linux only.
+          nixos-withdrawal = import ./nix/vm-test.nix { inherit pkgs self; };
         }
       );
 

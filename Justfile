@@ -13,7 +13,7 @@ check:
 
 # Format each file and apply the safe lint fixes. Run it in `nix develop`, or run `nix fmt`.
 fmt:
-    python3 scripts/blank-lines.py --fix docs src tests
+    python3 scripts/blank-lines.py --fix docs nix src tests
     ruff check --fix --exit-zero .
     ruff format .
     nixfmt flake.nix nix/*.nix
