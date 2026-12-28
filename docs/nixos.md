@@ -15,7 +15,7 @@ Add the flake input and import the module:
 
 ```nix
 # flake.nix
-inputs.gitlab-runnerctl.url = "github:abnertu/gitlab-runnerctl/v0.11.0";
+inputs.gitlab-runnerctl.url = "github:abnertu/gitlab-runnerctl/v0.12.0";
 ```
 
 ```nix

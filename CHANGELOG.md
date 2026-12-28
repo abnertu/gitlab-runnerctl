@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.12.0 (2026-12-28)
+
+Read this before the upgrade:
+
+- The first `reconcile` (on NixOS: the first switch) restarts each Runner once, because its unit changes. A running job is lost. Pause the runners in GitLab and wait for their jobs first.
+- Run `reconcile` before you run `purge` with this version. `purge` refuses the unit of an older version.
+- `purge` now removes the job containers of the Runner, running or stopped. The unit also removes them before each start of the manager. Containers of other tools and all volumes stay.
+- NixOS: upgrade first, and drop an instance in a later switch. A generation of v0.11.0 or older cannot withdraw an instance.
+- NixOS: a rollback to v0.11.0 or older stops each Runner, and a running job is lost. The switch starts each Runner again.
+
+### Features
+
+- **nix**: Withdraw an instance that the configuration drops
+
+### Fixes
+
+- **operations**: Remove the job containers of a purged Runner (breaking)
+- **operations**: Let a purged manager report its running job
+- **service**: Remove the job containers of the manager before each start
+
+### Documentation
+
+- **agents**: Align the instructions with the current template
+- **nixos**: Generate the reference of the module options
+
 ## 0.11.0 (2026-12-27)
 
 ### Fixes
