@@ -82,6 +82,7 @@ class RetirementCliTests(unittest.TestCase):
         # Each container of a job, with the container whose network it uses.
         self.jobs = {"service": None, "running-build": "service", "exited-helper": "service"}
         self.removal_fails = False
+        self.result_sent = False
         self.manager_patch = mock.patch.object(
             operations, "inspect_manager", return_value="matches-declaration"
         )
@@ -227,13 +228,17 @@ class RetirementCliTests(unittest.TestCase):
                 self.stale = False
                 if self.dropins_after_reload is not None:
                     self.dropins = self.dropins_after_reload
-            elif command == "stop" and args[2] == self.unit.name:
-                self.active = False
-                self.waiting = ""
-                if not self.masked_stop:
-                    self.containers.pop(self.name, None)
-            elif command == "stop" and args[2] == "podman.socket":
-                self.socket_active = False
+            elif command == "stop" and set(args[2:]) <= {self.unit.name, "podman.socket"}:
+                if self.unit.name in args[2:]:
+                    # A manager that keeps the API waits for its job until systemd kills it.
+                    self.result_sent = self.active and "podman.socket" in args[2:]
+                    self.active = False
+                    self.waiting = ""
+                    if not self.masked_stop:
+                        self.containers.pop(self.name, None)
+
+                if "podman.socket" in args[2:]:
+                    self.socket_active = False
             else:
                 self.fail(f"unexpected native mutation: {args}")
 
@@ -466,6 +471,10 @@ class RetirementCliTests(unittest.TestCase):
                 self.assert_retained()
 
         self.assertGreater(fatal, 1)
+
+    def test_active_manager_loses_the_api_at_its_stop_and_reports_the_job(self):
+        self.f.invoke("purge")
+        self.assertTrue(self.result_sent)
 
     def test_job_container_that_stays_keeps_the_intent(self):
         self.removal_fails = True

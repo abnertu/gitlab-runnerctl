@@ -529,9 +529,11 @@ def _stop(context: _Context, intent: RetirementIntent) -> None:
         ):
             raise RunnerError("refuse a foreign or drifted active Runner manager")
 
-        operations.user_systemctl(
-            context.entry, context.platform, "stop", context.policies["unit"].path.name
-        )
+        # Without the API, the manager reports its job as failed and exits. With it, the
+        # manager waits for the job until the stop kills it, and GitLab gets no result.
+        units = [context.policies["unit"].path.name, "podman.socket"]
+        operations.user_systemctl(context.entry, context.platform, "stop", *units)
+        socket = _states(context)[1]
     elif _restarting(service):
         _stop_waiting(context)
 
