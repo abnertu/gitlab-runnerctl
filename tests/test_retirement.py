@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import socket
@@ -21,6 +22,9 @@ from runnerctl import inspection, operations, retirement
 from runnerctl.config import load_instances
 from runnerctl.model import gitlab_hostname
 
+JOB_FILTER = "label=com.gitlab.gitlab-runner.managed=true"
+"""The label that GitLab Runner sets on each container of a job, but not on the manager."""
+
 
 def content_bytes(policy: inspection.PublicPolicy) -> bytes:
     assert policy.content is not None
@@ -35,20 +39,7 @@ class RetirementCliTests(unittest.TestCase):
         self.addCleanup(self.f.doCleanups)
         self.f.ready()
         self.database()
-        for path in (
-            self.f.home / ".local/share/containers/storage/libpod",
-            self.f.home / ".local/share/containers/storage/overlay",
-            self.f.paths.runtime / str(self.f.uid) / "containers",
-            self.f.paths.runtime / str(self.f.uid) / "libpod/tmp",
-        ):
-            self.f.owned(path)
-
-        self.f.owned(self.f.paths.runtime / str(self.f.uid) / "libpod/tmp/alive", b"", 0o600)
-        self.f.owned(self.f.paths.proc_root / "4242")
-        self.f.owned(self.f.paths.proc_root / "4242/fd")
-        (self.f.paths.proc_root / "4242/fd/5").symlink_to(
-            self.f.home / ".local/share/containers/storage/db.sql"
-        )
+        self.storage()
         self.f.lock_path.touch(mode=0o600)
         self.system_ownership()
         self.unit = self.f.unit
@@ -88,6 +79,9 @@ class RetirementCliTests(unittest.TestCase):
         self.calls = []
         self.initializations = []
         self.containers = {self.name: True, "previous-stopped": False, "unrelated": True}
+        # Each container of a job, with the container whose network it uses.
+        self.jobs = {"service": None, "running-build": "service", "exited-helper": "service"}
+        self.removal_fails = False
         self.manager_patch = mock.patch.object(
             operations, "inspect_manager", return_value="matches-declaration"
         )
@@ -247,6 +241,44 @@ class RetirementCliTests(unittest.TestCase):
 
         return self.podman(argv, platform)
 
+    def storage(self):
+        for path in (
+            self.f.home / ".local/share/containers/storage/libpod",
+            self.f.home / ".local/share/containers/storage/overlay",
+            self.f.paths.runtime / str(self.f.uid) / "containers",
+            self.f.paths.runtime / str(self.f.uid) / "libpod/tmp",
+        ):
+            self.f.owned(path)
+
+        self.f.owned(self.f.paths.runtime / str(self.f.uid) / "libpod/tmp/alive", b"", 0o600)
+        self.f.owned(self.f.paths.proc_root / "4242")
+        self.f.owned(self.f.paths.proc_root / "4242/fd")
+        (self.f.paths.proc_root / "4242/fd/5").symlink_to(
+            self.f.home / ".local/share/containers/storage/db.sql"
+        )
+
+    def podman_output(self, args):
+        """Answer the image query and the removal of the job containers."""
+        if args[0] == "image":
+            self.assertEqual(args[1], "inspect")
+
+            return "sha256:fixture-image"
+
+        # A flag that the fake does not know, such as --volumes, ends the test.
+        parser = argparse.ArgumentParser(exit_on_error=False, allow_abbrev=False)
+        parser.add_argument("--force", action="store_true", required=True)
+        parser.add_argument("--ignore", action="store_true")
+        parser.add_argument("--time", type=int)
+        parser.add_argument("--filter", required=True)
+        self.assertEqual(parser.parse_args(args[1:]).filter, JOB_FILTER)
+        self.assertIsNot(self.containers.get(self.name), True, "the manager still runs")
+        if not self.removal_fails:
+            # Podman keeps a container that another one depends on, also with --force.
+            used = set(self.jobs.values())
+            self.jobs = {name: uses for name, uses in self.jobs.items() if name in used}
+
+        return ""
+
     def podman(self, argv, platform):
         environment = {}
         arguments = argv
@@ -285,8 +317,11 @@ class RetirementCliTests(unittest.TestCase):
             code = 125 if self.exists_error else 0 if self.name in self.containers else 1
             return subprocess.CompletedProcess(argv, code, "", "")
 
-        if args[:2] == ["image", "inspect"]:
-            return subprocess.CompletedProcess(argv, 0, "sha256:fixture-image", "")
+        if args[0] in {"image", "rm"}:
+            output = self.podman_output(args)
+            status = 125 if args[0] == "rm" and self.jobs else 0
+
+            return subprocess.CompletedProcess(argv, status, output, "")
 
         if args[:2] == ["inspect", "--format"] and args[2] != "{{json .State.Running}}":
             account = self.f.instance["account"]
@@ -382,6 +417,65 @@ class RetirementCliTests(unittest.TestCase):
         self.assertEqual(self.f.snapshot(), before)
         self.assertFalse(any(call[1:2] in [("stop",), ("daemon-reload",)] for call in self.calls))
         self.assert_retained()
+
+    def redeploy(self):
+        """Start again with a deployed Runner on a new fake host."""
+        self.doCleanups()
+        self.setUp()
+
+    def test_purge_removes_the_job_containers_of_a_stopped_manager(self):
+        for state in ("active", "inactive", "waiting"):
+            with self.subTest(state=state):
+                self.redeploy()
+                if state != "active":
+                    self.active = False
+                    self.containers.pop(self.name)
+
+                if state == "waiting":
+                    self.waiting = "activating"
+
+                self.f.invoke("purge")
+                self.assertEqual(self.jobs, {})
+                self.assertFalse(self.pending.exists())
+                self.assert_retained()
+
+    def test_purge_that_stops_at_any_native_call_completes_on_the_next_run(self):
+        completed = False
+        fatal = 0
+        while not completed:
+            fatal += 1
+            self.redeploy()
+            remaining = fatal
+
+            def fail(_args):
+                nonlocal remaining
+                remaining -= 1
+
+                return remaining <= 0
+
+            self.native_failure = fail
+            self.f.invoke("purge", expected=None)
+            completed = remaining > 0
+            self.native_failure = None
+            with self.subTest(fatal=fatal):
+                self.f.invoke("purge")
+                self.assertEqual(self.jobs, {})
+                self.assertNotIn(self.name, self.containers)
+                self.assertFalse(self.unit.exists())
+                self.assertFalse(self.pending.exists())
+                self.assert_retained()
+
+        self.assertGreater(fatal, 1)
+
+    def test_job_container_that_stays_keeps_the_intent(self):
+        self.removal_fails = True
+        self.f.invoke("purge", expected=1)
+        self.assertEqual(json.loads(self.pending.read_text())["phase"], "prepared")
+        self.assertTrue(self.unit.exists())
+        self.removal_fails = False
+        self.f.invoke("purge")
+        self.assertEqual(self.jobs, {})
+        self.assertFalse(self.pending.exists())
 
     def test_purge_removes_the_registry_directory_that_reconcile_created(self):
         self.add_certificates(created=True)

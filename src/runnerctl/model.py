@@ -347,6 +347,24 @@ def render_config(instance: dict[str, Any], metadata: dict[str, str]) -> str:
     )
 
 
+JOB_REMOVAL_PASSES = 2
+"""Podman refuses to remove a container that another one depends on, such as a service whose
+network a build container uses. The first pass removes the dependent containers and fails.
+With `--depend`, Podman can report success and leave a container."""
+
+
+def remove_job_containers_command(podman: str) -> list[str]:
+    """Remove each container of a job from the store of the Runner account; the cache volumes stay.
+
+    Run it only while the manager is stopped: nothing collects the result of these
+    jobs any more, but their containers run until the script ends. GitLab Runner sets
+    the label on each container of a job. The manager container has no such label.
+    """
+    label = "com.gitlab.gitlab-runner.managed=true"
+
+    return [podman, "rm", "--force", "--ignore", "--time", "10", "--filter", f"label={label}"]
+
+
 def render_service(instance: dict[str, Any], platform: dict[str, str]) -> str:
     """The manager's user unit; host executable paths come from the platform."""
     account = instance["account"]

@@ -7,13 +7,17 @@
 Run `purge <instance>` to stop declared services and retire their matching public policy.
 It removes the user unit, enablement links, registration template and declared CA copies.
 It also removes the [registry certificate directory](#registry-certificate-directory) when the rule allows it.
+It removes each container of a job, running or exited, after the manager stopped.
+It finds them by the label `com.gitlab.gitlab-runner.managed=true`, which GitLab Runner sets. The cache volumes stay.
+If the removal of a job container fails, `purge` fails and keeps its marker. Remove the container as the Runner account with `podman rm --force`.
+Then run `purge` again. `remove` deletes the instance without this step.
 It retains accounts, subordinate allocations, images, cache, volumes and the complete runtime configuration.
 
 Stopping the active service can remove its disposable manager through the existing unit commands.
 Purge also stops a unit that waits to restart after its manager exited.
 It refuses that unit while the manager container still runs, or when the unit restarts first. Then run purge again.
 It refuses a unit that runs a start or stop command.
-Stopped containers and unrelated containers remain untouched.
+Each container without the label remains untouched.
 
 Purge refuses foreign ownership, policy drift, unsupported unit overrides and a running orphan manager.
 It needs the existing user bus, Podman 4.8 or later, and initialized default overlay storage with SQLite.

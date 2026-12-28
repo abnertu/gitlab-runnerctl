@@ -20,7 +20,7 @@ from nix_adapter.io import directory_fd
 from . import inspection, operations
 from .config import HostPaths
 from .inspection import PublicPolicy, RetirementIntent
-from .model import RunnerError
+from .model import JOB_REMOVAL_PASSES, RunnerError, remove_job_containers_command
 
 
 @dataclass(frozen=True)
@@ -537,6 +537,10 @@ def _stop(context: _Context, intent: RetirementIntent) -> None:
 
     if _manager_running(context):
         raise RunnerError("Runner manager remains running; preserve retirement intent")
+
+    remove_jobs = remove_job_containers_command(context.platform["podman"])[1:]
+    if all(_podman(context, remove_jobs).returncode != 0 for _ in range(JOB_REMOVAL_PASSES)):
+        raise RunnerError("cannot remove the job containers of the stopped Runner")
 
     if socket["ActiveState"] == "active":
         operations.user_systemctl(context.entry, context.platform, "stop", "podman.socket")

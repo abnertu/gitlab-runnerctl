@@ -220,7 +220,9 @@ class InspectionCliTests(unittest.TestCase):
 
         return open_public
 
-    def invoke(self, command, *, expected=0, additional=(), json_output=True, tty=False):
+    def invoke(
+        self, command, *, expected: int | None = 0, additional=(), json_output=True, tty=False
+    ):
         self.command = command
         args = ["runnerctl", "--platform", "arch", "-c", str(self.input)]
         for path in additional:
@@ -243,7 +245,9 @@ class InspectionCliTests(unittest.TestCase):
         ):
             cli.main_cli()
 
-        self.assertEqual(exited.exception.code, expected, stderr.getvalue())
+        if expected is not None:
+            self.assertEqual(exited.exception.code, expected, stderr.getvalue())
+
         self.assertNotIn(self.private_marker.decode(), stdout.getvalue() + stderr.getvalue())
 
         return stdout.getvalue(), stderr.getvalue()
