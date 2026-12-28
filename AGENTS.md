@@ -58,6 +58,7 @@ gitlab-runnerctl converges dedicated rootless Podman GitLab Runner instances on 
 - Load the `code-quality` skill before you change code.
 - Validate with `nix flake check`. It runs the unit tests, pyright, the module test, and the formatter and linter of each language.
 - Format the files with `nix fmt`. It also applies the safe lint fixes.
+- Run `just docs` after you change an option of the NixOS module.
 - Flakes see tracked files only. Stage each new file with `git add` before a Nix command.
 
 ## CI

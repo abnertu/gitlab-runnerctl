@@ -45,13 +45,7 @@ inputs.gitlab-runnerctl.url = "github:abnertu/gitlab-runnerctl/v0.11.0";
 }
 ```
 
-| Option | Meaning |
-| --- | --- |
-| `enable` | Declare the instances, their accounts and Podman. |
-| `package` | The runnerctl package. The default is the package of this flake. |
-| `settings` | Keys that every instance shares, such as `provider`, `gitlab` and `network`. |
-| `instances.<name>.template` | A template from `templates/`: `frontend`, `dotnet` or `fullstack`. The default is none. |
-| `instances.<name>.settings` | Instance keys, as in an instance file. |
+[NixOS module options](reference/nixos-options.md) lists each option.
 
 An instance key replaces the template key, and a template key replaces the shared key. Tables merge key by key.
 [Configuration](configuration.md) describes each key. Do not set `uid` or `subordinate_id_start`. An assertion rejects them.
