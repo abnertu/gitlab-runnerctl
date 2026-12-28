@@ -167,6 +167,10 @@ pkgs.testers.runNixOSTest {
 
     def wait_for_job(name: str) -> str:
         """Wait for the build container of a new job; return its ID."""
+        # Without the bus of the user, the first Podman command leaves its pause process in the
+        # shell of the test, where no withdrawal ends it. An active unit proves that the bus is up.
+        unit = f"systemctl --user --quiet is-active gitlab-runner-{name}.service"
+        machine.wait_until_succeeds(account(name, unit), timeout=180)
         build = f"podman ps --quiet {MANAGED} --filter name=-build$"
         machine.wait_until_succeeds(f"test -n \"$({account(name, build)})\"", timeout=180)
 
