@@ -8,6 +8,8 @@ Use `--verbose` before the command to show public native diagnostics on stderr:
 sudo runnerctl -c frontend.toml --verbose reconcile frontend
 ```
 
+Without `--verbose`, a successful change hides only its routine lines, such as the progress of an image pull.
+Each other line stays visible, so that you see a warning. A successful query prints nothing.
 A failure of a public command retains both streams, including partial timeout output.
 Diagnostics omit command arguments.
 They redact authentication tokens, proxy values and URI credentials.

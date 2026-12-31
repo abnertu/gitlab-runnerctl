@@ -92,6 +92,9 @@ def run(
 
     Arguments, environment and `input` never appear in diagnostics. Sensitive commands
     retain only an executable/status summary, including in verbose mode.
+
+    A successful public command prints only its notable lines, and with `capture`
+    none. A failed or verbose one prints both streams.
     """
     if not argv:
         raise ValueError("native command is required")
@@ -129,12 +132,9 @@ def run(
 
         raise RunnerError(message)
 
-    if (
-        public
-        and (diagnostics.verbose() or not capture or result.returncode not in expected)
-        and (result.stdout or result.stderr)
-    ):
-        diagnostics.emit(diagnostics.streams(result.stdout, result.stderr))
+    whole = diagnostics.verbose() or result.returncode not in expected
+    if public and (whole or not capture):
+        diagnostics.report(result.stdout, result.stderr, whole=whole)
 
     return result
 

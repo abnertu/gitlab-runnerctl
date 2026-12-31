@@ -224,6 +224,45 @@ class DiagnosticCliTests(unittest.TestCase):
                     )
                     self.assertNotIn("private-", stdout + stderr)
 
+    def test_successful_change_prints_only_what_the_operator_must_read(self):
+        def prerequisite(_instance, _platform):
+            operations.run(["fake"], public=True)
+
+        self.stack.enter_context(
+            mock.patch.object(operations, "check_prerequisites", side_effect=prerequisite)
+        )
+        digest = "4f" * 32
+        routine = (
+            "Trying to pull registry.example/runner:v1...\n"
+            "Getting image source signatures\n"
+            f"Copying blob sha256:{digest}\n"
+            f"Copying config sha256:{digest}\n"
+            "Writing manifest to image destination\n"
+            "Created symlink '/fixture/a' → '/fixture/b'.\n"
+        )
+        warning = 'time="2026-12-31" level=warning msg="fixture glrt-fixture-token"\n'
+        unknown = "a line of an unknown form\n"
+        self.native.side_effect = None
+        outcome = subprocess.CompletedProcess([], 0, f"{digest}\n", routine + warning + unknown)
+        self.native.return_value = outcome
+        code, _, stderr = self.invoke()
+        self.assertEqual(code, 0)
+        shown = [line for line in stderr.splitlines() if not line.startswith("[")]
+        self.assertEqual(
+            shown,
+            [warning.strip().replace("glrt-fixture-token", "<redacted>"), unknown.strip()],
+        )
+
+        _, _, stderr = self.invoke(verbose=True)
+        self.assertIn(f"stdout:\n{digest}", stderr)
+        self.assertIn(routine, stderr)
+
+        outcome.returncode = 1
+        code, _, stderr = self.invoke()
+        self.assertEqual(code, 1)
+        self.assertIn(f"stdout:\n{digest}", stderr)
+        self.assertIn(routine, stderr)
+
     def test_expected_absence_stays_quiet_but_raw_query_output_survives(self):
         def prerequisite(_instance, _platform):
             result = operations.run(

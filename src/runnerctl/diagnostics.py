@@ -14,6 +14,14 @@ _GITLAB_TOKEN = re.compile(r"glrtr?-[A-Za-z0-9_-]+")
 _URI_CREDENTIALS = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/@\s]+@")
 _PROXY_KEYS = ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
 
+# Lines of a successful change that need no attention. Each other line stays
+# visible, so a warning in an unknown form is never hidden.
+_ROUTINE = re.compile(
+    r"Trying to pull |Getting image source signatures|Copying (blob|config) "
+    r"|Writing manifest to image destination|Storing signatures"
+    r"|Created symlink |[0-9a-f]{64}$"
+)
+
 
 def color_enabled() -> bool:
     """Use colors only for an interactive stdout that permits them."""
@@ -65,3 +73,19 @@ def streams(stdout: str | bytes | None, stderr: str | bytes | None) -> str:
 def emit(text: str) -> None:
     """Write redacted diagnostics to stderr, preserving stdout protocols."""
     print(redacted(text), file=sys.stderr)
+
+
+def report(stdout: str, stderr: str, *, whole: bool) -> None:
+    """Write the streams of a public command to stderr; two empty ones write nothing.
+
+    Without `whole`, write only the lines that the operator must read. Empty
+    lines and the routine progress of Podman and systemctl stay out.
+    """
+    if whole:
+        text = streams(stdout, stderr) if stdout or stderr else ""
+    else:
+        lines = [line.strip() for line in f"{stdout}\n{stderr}".splitlines()]
+        text = "\n".join(line for line in lines if line and not _ROUTINE.match(line))
+
+    if text:
+        emit(text)
