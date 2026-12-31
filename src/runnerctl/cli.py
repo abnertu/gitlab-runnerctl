@@ -78,9 +78,11 @@ Show the static policy changes and the deferred runtime checks.
 Each line starts with its kind:
   +  `reconcile` creates this item.
   ~  `reconcile` changes this item.
-  =  The item matches the declaration.
+  =  The item matches the declaration. Only `--verbose` and `--json` show it.
   -  The check is deferred to reconciliation, the content is not observed,
-     or `reconcile` keeps the item.""",
+     or `reconcile` keeps the item.
+
+The last line gives the number of changes and of unchanged items.""",
     "reconcile": """\
 Converge the account, sub-IDs, runtime, configuration, image and service.""",
     "purge": """\
@@ -121,7 +123,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--verbose",
         action="store_true",
-        help="show public native command diagnostics on stderr; give it before the command",
+        help="show public native command diagnostics on stderr, and the unchanged items "
+        "of `plan`; give it before the command",
     )
     parser.add_argument(
         "-c",

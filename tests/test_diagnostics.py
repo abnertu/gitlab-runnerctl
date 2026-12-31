@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 import test_retirement as retirement_support
+from host_engine import Change
 
 from runnerctl import cli, diagnostics, operations
 from runnerctl.config import PLATFORMS
@@ -291,6 +292,18 @@ class DiagnosticCliTests(unittest.TestCase):
             self.assertEqual(self.invoke(verbose=True)[0], 0)
 
         self.assertTrue(rendered.call_args.kwargs["verbose"])
+
+    def test_plan_prints_unchanged_items_only_when_verbose(self):
+        items = [Change("=", "kept"), Change("~", "changed"), Change("-", "deferred")]
+        self.stack.enter_context(
+            mock.patch.object(operations, "inspect_policy", return_value=items)
+        )
+        short = "~ changed\n- deferred\nfrontend Runner plan: 1 changes, 1 unchanged.\n"
+        self.assertEqual(self.invoke("plan")[1], short)
+        self.assertEqual(self.invoke("plan", verbose=True)[1], "= kept\n" + short)
+        # A program reads the list, so it holds each item in both modes.
+        document = json.loads(self.invoke("plan", extra=("--json",))[1])
+        self.assertEqual([item["kind"] for item in document], ["=", "~", "-"])
 
     def prepare_verification(self):
         entry = pwd.struct_passwd(("fixture", "x", 1001, 1001, "", "/fixture", "/bin/bash"))

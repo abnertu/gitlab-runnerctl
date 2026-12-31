@@ -26,8 +26,8 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --version             show the version and exit
-  --verbose             show public native command diagnostics on stderr; give it before the
-                        command
+  --verbose             show public native command diagnostics on stderr, and the unchanged items
+                        of `plan`; give it before the command
   -c, --config FILE     instance file <instance>.toml, e.g. frontend.toml; repeat per instance; a
                         name starts with a-z and holds at most 18 characters of a-z, 0-9 and -
   --platform PLATFORM   host platform for executable paths: arch or nixos; detected from /etc/os-
@@ -98,9 +98,11 @@ Show the static policy changes and the deferred runtime checks.
 Each line starts with its kind:
   +  `reconcile` creates this item.
   ~  `reconcile` changes this item.
-  =  The item matches the declaration.
+  =  The item matches the declaration. Only `--verbose` and `--json` show it.
   -  The check is deferred to reconciliation, the content is not observed,
      or `reconcile` keeps the item.
+
+The last line gives the number of changes and of unchanged items.
 
 positional arguments:
   instance    name of a declared instance

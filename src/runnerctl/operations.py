@@ -1207,13 +1207,24 @@ def preflight(instance_name: str, instance: dict[str, Any], platform: dict[str, 
 def plan(
     instance_name: str, instance: dict[str, Any], platform: dict[str, str], *, as_json: bool = False
 ) -> None:
-    """Print observable changes and explicitly deferred runtime checks."""
+    """Print observable changes and explicitly deferred runtime checks.
+
+    Unchanged items are only counted, unless the invocation is verbose. The
+    JSON list always holds them.
+    """
     require_root()
     changes = inspect_policy(instance, platform)
     if as_json:
         print(json.dumps([{"kind": change.kind, "text": change.text} for change in changes]))
     else:
-        print(render(changes, f"{instance_name} Runner", color=diagnostics.color_enabled()))
+        print(
+            render(
+                changes,
+                f"{instance_name} Runner",
+                color=diagnostics.color_enabled(),
+                verbose=diagnostics.verbose(),
+            )
+        )
 
 
 def _reconcile_impl(
