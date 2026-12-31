@@ -10,8 +10,9 @@ from pathlib import Path
 from typing import Any
 
 from . import diagnostics, operations
-from .config import detect_platform, load_instances, platform_paths
+from .config import PLATFORMS, detect_platform, load_instances, platform_paths
 from .model import RunnerError, validate_instances
+from .pruning import IDLE_MINUTES
 
 PACKAGE = "gitlab-runnerctl"
 DESCRIPTION = "Converge dedicated rootless Podman GitLab Runner instances."
@@ -47,12 +48,80 @@ def _idle_minutes(text: str) -> int:
     return int(text)
 
 
-def parse_args() -> argparse.Namespace:
-    """Parse the command line; argparse exits on invalid arguments."""
-    parser = argparse.ArgumentParser(prog="runnerctl", description=DESCRIPTION)
+EPILOG = """\
+Each command except `validate` needs root and takes one instance.
+
+exit status:
+  0  The command succeeded.
+  1  The command failed, or `remove` showed its preview.
+  2  The arguments are invalid.
+
+environment:
+  GITLAB_RUNNER_TOKEN  The token for `register`.
+  NO_COLOR             Any value disables colors, also an empty one.
+  CI                   Any value except an empty one disables colors.
+  TERM                 `dumb` disables colors. Redirected output has none.
+"""
+
+COMMANDS = {
+    "validate": """\
+Validate the instance declarations.
+
+It reads only the instance files, the base files and the CA files.""",
+    "check": """\
+Check the host prerequisites without a change.""",
+    "preflight": """\
+Check the observable static policy before runtime preparation.""",
+    "plan": """\
+Show the static policy changes and the deferred runtime checks.
+
+Each line starts with its kind:
+  +  `reconcile` creates this item.
+  ~  `reconcile` changes this item.
+  =  The item matches the declaration.
+  -  The check is deferred to reconciliation, the content is not observed,
+     or `reconcile` keeps the item.""",
+    "reconcile": """\
+Converge the account, sub-IDs, runtime, configuration, image and service.""",
+    "purge": """\
+Retire the declared services and public policy.
+
+Registrations and data stay. The `nixos` platform refuses this command.""",
+    "remove": """\
+Preview the complete removal of an instance, or remove it with `--yes`.""",
+    "register": """\
+Register the instance with GitLab.
+
+It takes the token only from GITLAB_RUNNER_TOKEN.""",
+    "verify": """\
+Verify the service, manager image, socket and a disposable job network.""",
+    "prune-images": """\
+Remove the images that the instance does not declare.
+
+While a job container runs, it removes nothing and succeeds.""",
+    "prune-volumes": """\
+Remove the cache volume pairs that no job changed for the idle time.
+
+While a job container runs, it removes nothing and succeeds.""",
+    "status": """\
+Show the account, sub-IDs, socket, service, container and registration.""",
+}
+"""The help of each command; its first line is the summary in the list of commands."""
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """The parser of the command line; the reference shows its help."""
+    parser = argparse.ArgumentParser(
+        prog="runnerctl",
+        description=DESCRIPTION,
+        epilog=EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument("--version", action=VersionAction)
     parser.add_argument(
-        "--verbose", action="store_true", help="show public native command diagnostics"
+        "--verbose",
+        action="store_true",
+        help="show public native command diagnostics on stderr; give it before the command",
     )
     parser.add_argument(
         "-c",
@@ -61,31 +130,32 @@ def parse_args() -> argparse.Namespace:
         action="append",
         required=True,
         metavar="FILE",
-        help="instance file named after its environment, e.g. frontend.toml; repeat per instance",
+        help="instance file <instance>.toml, e.g. frontend.toml; repeat per instance; "
+        "a name starts with a-z and holds at most 18 characters of a-z, 0-9 and -",
     )
     parser.add_argument(
         "--platform",
-        help="host platform for executable paths; detected from /etc/os-release by default",
+        help=f"host platform for executable paths: {' or '.join(PLATFORMS)}; "
+        "detected from /etc/os-release by default",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
-    subparsers.add_parser("validate")
-    for command in (
-        "check",
-        "preflight",
-        "plan",
-        "reconcile",
-        "purge",
-        "remove",
-        "register",
-        "verify",
-        "prune-images",
-        "prune-volumes",
-        "status",
-    ):
-        command_parser = subparsers.add_parser(command)
-        command_parser.add_argument("instance")
+    for command, description in COMMANDS.items():
+        command_parser = subparsers.add_parser(
+            command,
+            help=description.partition("\n")[0],
+            description=description,
+            formatter_class=argparse.RawDescriptionHelpFormatter,
+        )
+        if command == "validate":
+            continue
+
+        command_parser.add_argument("instance", help="name of a declared instance")
         if command == "plan":
-            command_parser.add_argument("--json", action="store_true")
+            command_parser.add_argument(
+                "--json",
+                action="store_true",
+                help="print one list of {kind, text} objects, without colors",
+            )
 
         if command == "prune-volumes":
             command_parser.add_argument(
@@ -93,7 +163,8 @@ def parse_args() -> argparse.Namespace:
                 type=_idle_minutes,
                 default=None,
                 metavar="N",
-                help="remove a cache volume pair that no job changed for N minutes; default 20160",
+                help=f"idle time from 1 to {IDLE_MINUTES_MAX} minutes; "
+                f"default {IDLE_MINUTES} ({IDLE_MINUTES // (24 * 60)} days)",
             )
 
         if command == "remove":
@@ -101,10 +172,17 @@ def parse_args() -> argparse.Namespace:
                 "--yes", action="store_true", help="remove the instance; without it, only preview"
             )
             command_parser.add_argument(
-                "--keep-gitlab", action="store_true", help="leave the runner in GitLab"
+                "--keep-gitlab",
+                action="store_true",
+                help="leave the runner in GitLab; use it only when the runner is gone there",
             )
 
-    return parser.parse_args()
+    return parser
+
+
+def parse_args() -> argparse.Namespace:
+    """Parse the command line; argparse exits on invalid arguments."""
+    return build_parser().parse_args()
 
 
 def main() -> int:

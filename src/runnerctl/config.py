@@ -13,43 +13,127 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
-from .model import INSTANCE_NAME, RunnerError, render_artifacts
+from .model import CA_SUFFIXES, CPU_MAX, CPU_MIN, INSTANCE_NAME, RunnerError, render_artifacts
 
 PROVIDERS = ("gitlab",)
 MANAGER_IMAGE = "docker.io/gitlab/gitlab-runner:v18.10.1"
 VALIDATION_IMAGE = "docker.io/curlimages/curl:8.12.1"
 SUBORDINATE_ID_COUNT = 65536
 
-SCHEMA: dict[str, Any] = {
-    "extends": str,
-    "provider": str,
-    "uid": int,
-    "subordinate_id_start": int,
-    "gitlab": {"url": str, "health_url": str, "ca_certificate": str},
-    "runner": {
-        "name": str,
-        "cpus": str,
-        "memory": str,
-        "service_cpus": str,
-        "service_memory": str,
-        "shm_size_bytes": int,
-        "default_job_image": str,
-        "allowed_images": list,
-        "allowed_services": list,
-    },
-    "network": {"required_interface": str, "dns": str},
-}
-REQUIRED = {
-    "provider": None,
-    "gitlab": ("url", "health_url"),
-    "runner": (
-        "name",
-        "cpus",
-        "memory",
-        "shm_size_bytes",
-        "default_job_image",
-        "allowed_images",
+
+@dataclass(frozen=True)
+class Key:
+    """One key of an instance file: its type, its rule and its effect."""
+
+    type: type
+    """The TOML type of the value. A `list` holds only strings."""
+
+    description: str
+    """The meaning and the limits, as one Markdown table cell of the reference."""
+
+    required: bool = False
+    """Whether the merged instance file must hold the key."""
+
+    default: str = ""
+    """What a missing key means, in words. `normalize` applies it."""
+
+
+Schema = dict[str, "Key | Schema"]
+
+SCHEMA: Schema = {
+    "extends": Key(
+        str,
+        "The base file, relative to the instance file. A base cannot extend another file.",
+        default="no base",
     ),
+    "provider": Key(
+        str,
+        f"The CI provider: {', '.join(f'`{name}`' for name in PROVIDERS)}.",
+        required=True,
+    ),
+    "uid": Key(
+        int,
+        "The UID of the instance account. It is positive, and no two instances share it."
+        " Declare it together with `subordinate_id_start`.",
+        default="the UID that the host gave the account",
+    ),
+    "subordinate_id_start": Key(
+        int,
+        "The first subordinate UID and GID."
+        f" Each instance gets {SUBORDINATE_ID_COUNT} IDs. The ranges of two instances cannot overlap.",
+        default="the ranges in `/etc/subuid` and `/etc/subgid`",
+    ),
+    "gitlab": {
+        "url": Key(str, "The HTTPS URL of GitLab.", required=True),
+        "health_url": Key(
+            str,
+            "An HTTPS URL on the hostname of `gitlab.url`, for the health probe.",
+            required=True,
+        ),
+        "ca_certificate": Key(
+            str,
+            f"An existing CA file with the suffix {' or '.join(f'`{suffix}`' for suffix in sorted(CA_SUFFIXES))}."
+            " The path is relative to the file that declares it. The `nixos` platform rejects the key.",
+            default="no CA",
+        ),
+    },
+    "runner": {
+        "name": Key(str, "The name of the runner in its configuration.", required=True),
+        "cpus": Key(
+            str,
+            f"The CPU limit of a job container: a plain decimal from {CPU_MIN} to {CPU_MAX},"
+            ' such as `"0.5"`. `"1e0"` and `".5"` are invalid.',
+            required=True,
+        ),
+        "memory": Key(
+            str,
+            "The memory limit of a job container: a positive integer with an optional unit"
+            ' `k`, `m`, `g` or `t`, such as `"4g"`.',
+            required=True,
+        ),
+        "service_cpus": Key(
+            str,
+            "The CPU limit of each service container, in the format of `runner.cpus`.",
+            default="no limit",
+        ),
+        "service_memory": Key(
+            str,
+            "The memory limit of each service container, in the format of `runner.memory`.",
+            default="no limit",
+        ),
+        "shm_size_bytes": Key(
+            int,
+            "The size of `/dev/shm` in a job container, in bytes. It is positive.",
+            required=True,
+        ),
+        "default_job_image": Key(
+            str,
+            "The image of a job that names none. It has a registry and a tag or digest."
+            " The tag `latest` is invalid. The image matches a pattern of `runner.allowed_images`.",
+            required=True,
+        ),
+        "allowed_images": Key(
+            list,
+            "The patterns of the images that a job can use, with at least one pattern."
+            " Each pattern has a registry and a tag or digest, and can use the wildcards `*` and `?`."
+            " The tag `latest` is invalid.",
+            required=True,
+        ),
+        "allowed_services": Key(
+            list,
+            "The patterns of the service images that a job can use, in the format of"
+            " `runner.allowed_images`. With an empty list, a job that names a service fails.",
+            default="`[]`",
+        ),
+    },
+    "network": {
+        "required_interface": Key(
+            str, "A network interface that must be up before reconciliation.", default="no check"
+        ),
+        "dns": Key(
+            str, "The IP address of the DNS server for job containers.", default="no override"
+        ),
+    },
 }
 
 # A platform whose accounts come from the host declares them together or not at all.
@@ -156,7 +240,7 @@ def _read(path: Path) -> dict[str, Any]:
         raise RunnerError(f"{path} is not valid TOML: {error}") from None
 
 
-def _check_schema(document: dict[str, Any], schema: dict[str, Any], context: str) -> None:
+def _check_schema(document: dict[str, Any], schema: Schema, context: str) -> None:
     for key, value in document.items():
         if key not in schema:
             raise RunnerError(f"{context} has unknown key: {key}")
@@ -166,13 +250,27 @@ def _check_schema(document: dict[str, Any], schema: dict[str, Any], context: str
             if not isinstance(value, dict):
                 raise RunnerError(f"{context}.{key} must be a table")
 
-            _check_schema(
-                cast("dict[str, Any]", value), cast("dict[str, Any]", expected), f"{context}.{key}"
-            )
-        elif isinstance(value, bool) or not isinstance(value, expected):
-            raise RunnerError(f"{context}.{key} must be a {expected.__name__}")
-        elif expected is list and not all(isinstance(item, str) for item in value):
+            _check_schema(cast("dict[str, Any]", value), expected, f"{context}.{key}")
+        elif isinstance(value, bool) or not isinstance(value, expected.type):
+            raise RunnerError(f"{context}.{key} must be a {expected.type.__name__}")
+        elif expected.type is list and not all(isinstance(item, str) for item in value):
             raise RunnerError(f"{context}.{key} must contain only strings")
+
+
+def _check_required(document: dict[str, Any], schema: Schema, file: str, prefix: str = "") -> None:
+    """Raise `RunnerError` for the first required key that `document` lacks.
+
+    A table is required when it holds a required key.
+    """
+    for key, declared in schema.items():
+        if isinstance(declared, Key):
+            if declared.required and key not in document:
+                raise RunnerError(f"{file} is missing required key: {prefix}{key}")
+        elif any(isinstance(field, Key) and field.required for field in declared.values()):
+            if key not in document:
+                raise RunnerError(f"{file} is missing required key: {prefix}{key}")
+
+            _check_required(document[key], declared, file, f"{prefix}{key}.")
 
 
 def _merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
@@ -211,13 +309,7 @@ def load_document(path: Path) -> dict[str, Any]:
 
         merged = _merge(base, document)
 
-    for key, fields in REQUIRED.items():
-        if key not in merged:
-            raise RunnerError(f"{path.name} is missing required key: {key}")
-
-        for field in fields or ():
-            if field not in merged[key]:
-                raise RunnerError(f"{path.name} is missing required key: {key}.{field}")
+    _check_required(merged, SCHEMA, path.name)
 
     declared = [key for key in IDENTITY_KEYS if key in merged]
     if len(declared) == 1:

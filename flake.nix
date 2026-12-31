@@ -65,7 +65,10 @@
         {
           inherit runnerctl;
           default = runnerctl;
-          docs = import ./nix/options-doc.nix { inherit pkgs self; };
+          docs = import ./nix/docs.nix {
+            inherit pkgs self;
+            python = pkgs.python3.withPackages (_: [ adapter ]);
+          };
         }
       );
 
@@ -233,8 +236,8 @@
 
           # A committed reference that differs from its generator is stale.
           docs-reference = pkgs.runCommand "gitlab-runnerctl-docs-reference" { } ''
-            diff -u ${./docs/reference/nixos-options.md} ${self.packages.${system}.docs} || {
-              echo "docs/reference is stale; run just docs" >&2
+            diff -ruN ${./docs/reference} ${self.packages.${system}.docs} || {
+              echo "docs/reference/ is stale; run: just docs" >&2
               exit 1
             }
             touch "$out"

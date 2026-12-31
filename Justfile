@@ -23,12 +23,13 @@ fmt:
     taplo fmt
     just --unstable --fmt
 
-# Write the reference of the module options from their declarations.
+# Write docs/reference/ from the declarations of the module options, the commands and the instance file.
 docs:
     #!/usr/bin/env bash
     set -euo pipefail
     out=$(nix build --no-link --print-out-paths .#docs)
-    install -Dm 644 "$out" docs/reference/nixos-options.md
+    rm -rf docs/reference
+    install -Dm 644 --target-directory docs/reference "$out"/*
 
 # Prepare a release commit and tag locally; pushing stays a separate step.
 release version:

@@ -1,5 +1,9 @@
-# Render docs/reference/nixos-options.md from the option declarations of the module.
-{ self, pkgs }:
+# Render docs/reference/ from the declarations of the module, the parser and the instance file.
+{
+  self,
+  pkgs,
+  python,
+}:
 let
   inherit (pkgs) lib;
 
@@ -24,14 +28,20 @@ let
     option:
     "| `${lib.removePrefix "services.gitlab-runnerctl." option.name}` | ${cell option.type}"
     + " | `${cell option.default.text}` | ${cell option.description} |";
+
+  nixosOptions = pkgs.writeText "nixos-options.md" ''
+    # NixOS module options
+
+    `just docs` writes this file from `nix/module.nix`. Do not edit it.
+    Each option is below `services.gitlab-runnerctl`.
+
+    | Option | Type | Default | Meaning |
+    | --- | --- | --- | --- |
+    ${lib.concatMapStringsSep "\n" row options}
+  '';
 in
-pkgs.writeText "nixos-options.md" ''
-  # NixOS module options
-
-  `just docs` writes this file from `nix/module.nix`. Do not edit it.
-  Each option is below `services.gitlab-runnerctl`.
-
-  | Option | Type | Default | Meaning |
-  | --- | --- | --- | --- |
-  ${lib.concatMapStringsSep "\n" row options}
+pkgs.runCommand "gitlab-runnerctl-docs" { nativeBuildInputs = [ python ]; } ''
+  mkdir "$out"
+  cp ${nixosOptions} "$out/nixos-options.md"
+  PYTHONPATH=${../src} python ${./reference.py} "$out"
 ''
