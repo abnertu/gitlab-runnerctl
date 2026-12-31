@@ -1,6 +1,6 @@
 # CI jobs
 
-These patterns are for jobs on a runner from the `fullstack` template.
+These patterns are for jobs on a runner from the [`fullstack` template](../templates/fullstack.toml).
 Each job runs as root in a rootless Podman container, without privileges and without a Podman socket.
 A runner runs one job at a time.
 
@@ -48,7 +48,7 @@ Install the pinned Node.js in the Playwright image too, because that image does 
 
 Use `mcr.microsoft.com/playwright` with the tag of the `@playwright/test` version in the lockfile, such as `v1.64.0-noble`.
 The image holds the browsers of that version. Do not run `playwright install`.
-The template gives `/dev/shm` 1 GiB for Chromium.
+The template raises `runner.shm_size_bytes` for Chromium.
 
 ## Use services
 
@@ -67,7 +67,7 @@ test_core:
       command: ["redis-server", "--requirepass", "i3s-verify-only"]
 ```
 
-- Each service gets 1 CPU and 512m memory.
+- The template limits the CPU and the memory of each service.
 - A service starts before the job script, so it cannot read files of the job. Give it fixed values that serve only the test.
 - Reach a service by its alias, such as `postgres:5432`.
 - Another service image fails the job. A runner from the `frontend` or `dotnet` template rejects each service.
@@ -121,10 +121,10 @@ test_tools:
 ```
 
 The cache stays on the runner host. It is not shared with other runners.
-`prune-volumes` removes the clone and the cache of a project that no job changed for 14 days.
+`prune-volumes` removes the clone and the cache of a project that no job changed for the idle time.
 On NixOS, a weekly timer runs it. See [Prune cache volumes](operation.md#prune-cache-volumes).
 
 ## Limits
 
 - A job cannot build container images. The runner has no Podman socket for jobs.
-- The job container gets 3 CPUs and 3g memory. Split a heavy suite into more jobs, or reduce its workers.
+- The template limits the CPU and the memory of the job container. Split a heavy suite into more jobs, or reduce its workers.

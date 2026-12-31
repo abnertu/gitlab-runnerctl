@@ -38,7 +38,7 @@ A repeated purge checks the retired runtime state and reports `unchanged`.
 ## Remove
 
 Run `remove <instance>` to preview the complete removal of an instance.
-The preview lists each removal item, changes nothing and exits with status 1.
+The preview lists each removal item and changes nothing.
 It lists `remove registry certificate directory <path>` only when removal will remove that directory.
 Run `remove <instance> --yes` to remove the instance.
 It prints `<instance>: removed`, or `<instance>: unchanged` when nothing remains.

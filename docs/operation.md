@@ -1,12 +1,8 @@
 # Operation
 
-```bash
-runnerctl -c frontend.toml -c dotnet.toml [--platform arch|nixos] [--verbose] <command> [instance]
-```
+[Commands](reference/commands.md) lists each command with its options, exit status and environment.
 
 Pass every instance file on each call, so that runnerctl checks names and IDs across the whole set.
-The platform selects the host executable paths. When you omit it, runnerctl reads it from `/etc/os-release`.
-Each command except `validate` needs root.
 The commands that change the host take the lock `/run/lock/runnerctl.lock`, so only one of them runs at a time.
 runnerctl runs each command as the Runner account through `setpriv`, without a PAM session.
 The PAM session modules of the host, such as `pam_limits` and `pam_umask`, do not apply to these commands.
@@ -14,14 +10,8 @@ The PAM session modules of the host, such as `pam_limits` and `pam_umask`, do no
 ## Plan
 
 Run `preflight <instance>` before installation or runtime preparation.
-Run `plan <instance>` to list the static policy changes. Use `plan --json` for a list of `{kind, text}` observations.
-
-| Kind | Meaning |
-| --- | --- |
-| `+` | `reconcile` creates this item. |
-| `~` | `reconcile` changes this item. |
-| `=` | The item matches the declaration. |
-| `-` | The check is deferred to reconciliation, the content is not observed, or `reconcile` keeps the item. |
+Run `plan <instance>` to list the static policy changes.
+[`plan`](reference/commands.md#plan) explains the kind of each line.
 
 These commands inspect account identity, subordinate allocations, public policy and pending markers.
 They run no native runtime command.
@@ -66,8 +56,6 @@ read -rs GITLAB_RUNNER_TOKEN && export GITLAB_RUNNER_TOKEN
 sudo --preserve-env=GITLAB_RUNNER_TOKEN runnerctl -c frontend.toml register frontend
 ```
 
-`register` takes the token only from `GITLAB_RUNNER_TOKEN`.
-
 ## Verify and inspect
 
 Run `verify <instance>` to verify the service, the manager image, the socket and a disposable job network.
@@ -94,7 +82,7 @@ It keeps these images in the store of the instance:
 It removes each other image without `--force`. Podman keeps an image that a container uses, or that has child images.
 It prints `<instance>: pruned <count> images` or `<instance>: unchanged`.
 
-While a job container runs, `prune-images` removes no image. It prints `<instance>: skipped, a job container runs` and exits with status 0.
+While a job container runs, `prune-images` prints `<instance>: skipped, a job container runs`.
 A job that starts during a prune can lose its image before Podman creates its container. That job fails one time. Retry it.
 
 On Arch, schedule `prune-images` for each instance yourself, for example with a systemd timer.
@@ -106,8 +94,8 @@ GitLab Runner keeps two cache volumes for each project, runner and protected sta
 One volume holds the clone in `/builds`. The other volume holds the `cache:` archives in `/cache`.
 GitLab Runner never removes them.
 
-Run `prune-volumes <instance>` to remove each pair of cache volumes that no job changed for 14 days.
-Give `--idle-minutes N` to use another idle time.
+Run `prune-volumes <instance>` to remove each pair of cache volumes that no job changed for the idle time.
+[`--idle-minutes`](reference/commands.md#prune-volumes) sets the idle time.
 It prints `<instance>: pruned <count> volumes` or `<instance>: unchanged`.
 
 - It acts only on volumes named `runner-<hash>-cache-<hash>`, with or without the suffix `-protected`.
@@ -119,9 +107,9 @@ A short idle time also removes the pairs of active projects that no job changed 
 Use a short idle time only on a store whose caches can go.
 
 The next job of a pruned project clones its repository again and runs without its cache one time.
-A job with `GIT_STRATEGY: none` and no `cache:` can leave its pair unchanged. That pair goes after 14 days.
+A job with `GIT_STRATEGY: none` and no `cache:` can leave its pair unchanged. That pair goes after the idle time.
 
-While a job container runs, `prune-volumes` removes no volume. It prints `<instance>: skipped, a job container runs` and exits with status 0.
+While a job container runs, `prune-volumes` prints `<instance>: skipped, a job container runs`.
 
 On Arch, schedule `prune-volumes` after `prune-images` for each instance.
 On NixOS, the weekly timer runs both commands.

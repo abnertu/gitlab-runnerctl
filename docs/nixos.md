@@ -48,7 +48,7 @@ inputs.gitlab-runnerctl.url = "github:abnertu/gitlab-runnerctl/v0.12.0";
 [NixOS module options](reference/nixos-options.md) lists each option.
 
 An instance key replaces the template key, and a template key replaces the shared key. Tables merge key by key.
-[Configuration](configuration.md) describes each key. Do not set `uid` or `subordinate_id_start`. An assertion rejects them.
+[Instance file keys](reference/instance-file.md) describes each key. Do not set `uid` or `subordinate_id_start`. An assertion rejects them.
 Do not set `extends`. Put the shared keys in `settings`. An assertion rejects `extends`.
 
 The module writes each instance to `/etc/gitlab-runnerctl/<name>.toml`.

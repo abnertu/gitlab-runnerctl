@@ -15,7 +15,7 @@ In the recording, a local HTTPS endpoint stands in for GitLab, and no registrati
 - `reconcile` converges the account, the sub-IDs, the trust, the configuration, the manager image and the service.
 - Each instance runs one job at a time, as its own account, in its own rootless Podman.
 - `prune-images` removes the job images that an instance does not declare.
-- `prune-volumes` removes the GitLab cache volumes that no job changed for 14 days.
+- `prune-volumes` removes the GitLab cache volumes that no job changed for a set time.
 - `remove` previews the complete removal of an instance, and removes it with `--yes`.
 
 ## Install
@@ -89,29 +89,17 @@ sudo --preserve-env=GITLAB_RUNNER_TOKEN runnerctl -c frontend.toml -c dotnet.tom
 sudo runnerctl -c frontend.toml -c dotnet.toml verify frontend
 ```
 
-| Command | Root | Action |
-| --- | --- | --- |
-| `validate` | no | Validate the instance declarations. It reads only the instance and CA files. |
-| `preflight <instance>` | yes | Check observable static policy before runtime preparation. |
-| `plan <instance> [--json]` | yes | Show static policy changes and deferred runtime checks. |
-| `check <instance>` | yes | Check the host prerequisites. |
-| `reconcile <instance>` | yes | Converge the account, sub-IDs, runtime, configuration, image and service. |
-| `purge <instance>` | yes | Retire declared services and public policy. Retain registrations and data. |
-| `remove <instance> [--yes] [--keep-gitlab]` | yes | Preview the complete removal of an instance. Remove it with `--yes`. |
-| `register <instance>` | yes | Register with GitLab, with the token in `GITLAB_RUNNER_TOKEN`. |
-| `verify <instance>` | yes | Verify the service, manager image, socket and a disposable job network. |
-| `prune-images <instance>` | yes | Remove the images that the instance does not declare. |
-| `prune-volumes <instance> [--idle-minutes N]` | yes | Remove the cache volume pairs that no job changed for 14 days, or N minutes. |
-| `status <instance>` | yes | Show the account, sub-IDs, socket, service, container and registration. |
-
 ## Documentation
 
 | Guide | Content |
 | --- | --- |
-| [Configuration](docs/configuration.md) | Instance files, base files, each key and the validation rules. |
+| [Commands](docs/reference/commands.md) | Each command and option, the exit status and the environment. |
+| [Instance file keys](docs/reference/instance-file.md) | Each key with its type, default and limits. |
+| [NixOS module options](docs/reference/nixos-options.md) | Each option with its type and default. |
+| [Configuration](docs/configuration.md) | Instance files, base files, templates and validation. |
 | [Operation](docs/operation.md) | Plan, reconcile, register, verify, inspect an instance, and prune its images and cache volumes. |
 | [Removal](docs/removal.md) | Purge an instance, remove it completely, and recover from an interrupted removal. |
-| [Diagnostics](docs/diagnostics.md) | Verbose output, colors, JSON plans and redaction. |
+| [Diagnostics](docs/diagnostics.md) | Verbose output, errors and redaction. |
 | [NixOS](docs/nixos.md) | The NixOS module, templates, switch behavior and limits. |
 | [CI jobs](docs/ci-jobs.md) | Job patterns for the `fullstack` template: tags, toolchains, browsers, services and caches. |
 
