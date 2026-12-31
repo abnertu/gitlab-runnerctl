@@ -1,6 +1,6 @@
 # AGENTS Instructions
 
-gitlab-runnerctl converges dedicated rootless Podman GitLab Runner instances on a host.
+gitlab-runnerctl is a command that sets up GitLab Runner instances on an Arch Linux or NixOS host. The operator of the host runs it as root. Each instance runs as its own system account in its own rootless Podman.
 
 ## Runtime contracts
 
@@ -11,7 +11,6 @@ gitlab-runnerctl converges dedicated rootless Podman GitLab Runner instances on 
 - On the `nixos` platform, the NixOS configuration owns the account, its sub-ID ranges and linger. runnerctl only checks them.
 - On the `nixos` platform, the stop of `gitlab-runnerctl-instance-<name>.service` withdraws the instance. Keep its name stable, because a rename withdraws and restarts each Runner once.
 - Write the pending marker before the first trust, configuration, unit, image or service change of a `reconcile`. Account, sub-ID and user-manager preparation come before it, and they are idempotent.
-- The removal of a leftover registry directory of another GitLab host needs no marker. No service reads it, and its name or its record finds it again.
 - Clear the marker only after the service runs as declared.
 - `reconcile`, `purge`, `remove`, `register`, `verify`, `prune-images` and `prune-volumes` change live host state. Get the user's go-ahead before you run them on a real host.
 
@@ -20,8 +19,7 @@ gitlab-runnerctl converges dedicated rootless Podman GitLab Runner instances on 
 - Never read or print Runner tokens.
 - Keep them out of Git, command arguments, logs and error messages.
 - Keep them out of the progress output too.
-- Use synthetic values in tests and fixtures.
-- `tests/fixtures/` holds the synthetic instances.
+- Use fake values in tests and fixtures.
 
 ## Git
 
@@ -41,10 +39,9 @@ gitlab-runnerctl converges dedicated rootless Podman GitLab Runner instances on 
 - `pyproject.toml` holds the only version literal.
 - Use `just release X.Y.Z` to set the version, prepend git-cliff notes, commit and tag locally.
 - Raise the version when a plan is complete or when a change is breaking. The version, the changelog and the tag go on without a release.
-- For now, a pushed tag publishes nothing. The user asks for a release. Then start `Publish Release` on the tag: `gh workflow run publish-release.yml -f tag=vX.Y.Z`.
-- Push the branch and its tag together with `git push --atomic`.
+- Start `Publish Release` only when the user asks for a release: `gh workflow run publish-release.yml -f tag=vX.Y.Z`. A pushed tag alone publishes nothing.
+- Push the branch and its tag together with `git push --atomic`. `Publish Release` validates the tagged commit itself, so the tag needs no earlier pipeline.
 - Never move a pushed tag. If the release workflow fails, fix it on `main` and run it again with `workflow_dispatch`.
-- `Publish Release` validates the tagged commit itself, because the branch and the tag arrive in one push.
 
 ## Tests
 
@@ -52,16 +49,14 @@ gitlab-runnerctl converges dedicated rootless Podman GitLab Runner instances on 
 - The test must fail when that behavior breaks. Weigh this before you add each test. A test that cannot fail hides the break that it claims to guard.
 - Run throwaway tests freely to check your work.
 - Keep throwaway tests out of the repo unless they meet the bar above.
-- Never let a test reach a real native command.
-- `PLATFORMS` holds absolute executable paths, so stubs on `PATH` do not intercept them. Patch the collaborators in `runnerctl.operations` instead.
+- Never let a test reach a real native command. Patch the functions of `runnerctl.operations` that run one. A stub on `PATH` does not work, because `PLATFORMS` holds absolute paths.
 
 ## Validation
 
 - Load the `code-quality` skill before you change code.
 - Validate with `nix flake check`. It runs the unit tests, pyright, the module test, and the formatter and linter of each language.
 - Format the files with `nix fmt`. It also applies the safe lint fixes.
-- Run `just docs` after you change a module option, a command of `cli.py` or a key of `SCHEMA` in `config.py`. It writes `docs/reference/`.
-- `nix flake check` fails while `docs/reference/` is stale.
+- Run `just docs` after you change a module option, a command of `cli.py` or a key of `SCHEMA` in `config.py`. It writes `docs/reference/`, and `nix flake check` fails while that directory is stale.
 - Flakes see tracked files only. Stage each new file with `git add` before a Nix command.
 
 ## CI
@@ -95,17 +90,23 @@ gitlab-runnerctl converges dedicated rootless Podman GitLab Runner instances on 
 - Run the checks in a workflow on `pull_request` and on `push` to branches.
 - In a workflow with a `paths` filter, include each local action and each reusable workflow that the workflow uses. A change to one of them then starts the workflow.
 - Start each GitHub step name with a verb, such as `Install Dependencies` or `Run Tests`.
-- Run the release in a separate workflow. For now, only `workflow_dispatch` starts it. Its tag trigger is a comment in the file.
+- Run the release in a separate workflow.
 - Check out release jobs with `fetch-depth: 0`, so that the ancestry check sees the default branch.
 
 ## Docs
 
 - Keep each doc concise and plain. Each sentence must carry information.
-- Write only standing rules in `AGENTS.md`. A standing rule changes how an agent does later, unrelated tasks.
+- Write only general rules in `AGENTS.md`. A general rule changes how an agent does later, unrelated tasks.
 - Record a fact about one place or one failure at its source: a code comment, a test, a commit body, an ADR or an issue.
 - Generate a reference for options, commands and an API from the code. Write Markdown by hand only for content that no declaration holds. A hand-copied table goes stale.
 - Give the reason of a rule in the same list item, when an agent cannot derive it. The reason decides the cases that the rule does not name.
-- Write English docs in US English, to the [ASD-STE100](https://www.asd-ste100.org/) writing rules:
+- Start a section of rules with a lead paragraph only when its rules share one reason or one principle. State it in one to three descriptions.
+- Write no instruction in a lead. Write each rule as a list item, one rule for each item.
+- A lead must decide a case that no item names. Delete a lead for which you can name no such case.
+- State only what a reader can check in the code, a test, a measurement or a source. Describe a planned feature as planned.
+- Leave out praise words, such as `powerful` or `seamless`. Use `all`, `each` and `never` in a claim only when the code enforces it.
+- Use the word that a developer with English as a second language knows. Explain a term of the project once, at its first use.
+- Write English docs in US English. Follow these rules of [ASD-STE100](https://www.asd-ste100.org/), but not its dictionary:
   - Give one instruction in each sentence.
   - Write instructions in the imperative and in the active voice.
   - Use one word for one meaning, and one meaning for one word.
