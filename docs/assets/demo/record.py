@@ -33,8 +33,10 @@ ENTER = """Type 'source "$RUNNERCTL_DEMO_ENTER"'"""
 TYPED = re.compile(r'Type "(.*)"')
 WIDTH, HEIGHT = 1200, 600
 SECONDS, SIZE = 30, 1_500_000
+# The palette comes from all frames. A palette from frame differences, or one
+# with fewer colors, can turn the yellow plan lines white.
 GIF_FILTER = (
-    "fps=8,split[a][b];[a]palettegen=max_colors=32:stats_mode=diff[p];"
+    "fps=8,split[a][b];[a]palettegen=max_colors=256:stats_mode=full[p];"
     "[b][p]paletteuse=dither=none:diff_mode=rectangle"
 )
 

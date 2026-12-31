@@ -35,7 +35,7 @@ Never run the recorder automatically.
 2. It builds the base disk when that disk is absent.
 3. It boots a new copy-on-write disk over the base, with 4 GiB of memory and user-mode networking.
 4. It runs the hidden setup.
-5. It runs the tape in VHS. ffmpeg reduces the GIF to 8 frames each second and 32 colors.
+5. It runs the tape in VHS. ffmpeg reduces the GIF to 8 frames each second and one palette of 256 colors.
 6. It stops the VM and deletes the disk.
 7. It runs the [checks](#checks). Then it replaces the GIF.
 
