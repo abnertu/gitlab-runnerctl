@@ -19,6 +19,7 @@ from host_engine import Change
 
 from runnerctl import cli, diagnostics, operations
 from runnerctl.config import PLATFORMS
+from runnerctl.inspection import Unread
 
 FIXTURE = Path(__file__).parent / "fixtures/frontend.toml"
 
@@ -299,11 +300,23 @@ class DiagnosticCliTests(unittest.TestCase):
             mock.patch.object(operations, "inspect_policy", return_value=items)
         )
         short = "~ changed\n- deferred\nfrontend Runner plan: 1 change, 1 unchanged.\n"
-        self.assertEqual(self.invoke("plan")[1], short)
+        self.assertTrue(self.invoke("plan")[1].endswith("\n" + short))
         self.assertEqual(self.invoke("plan", verbose=True)[1], "= kept\n" + short)
         # A program reads the list, so it holds each item in both modes.
         document = json.loads(self.invoke("plan", extra=("--json",))[1])
         self.assertEqual([item["kind"] for item in document], ["=", "~", "-"])
+
+    def test_short_plan_says_what_it_left_out_without_a_plan_line(self):
+        items = [Change("=", "kept"), Unread("-", "deferred")]
+        self.stack.enter_context(
+            mock.patch.object(operations, "inspect_policy", return_value=items)
+        )
+        short = self.invoke("plan")[1]
+        self.assertNotIn("deferred", short)
+        self.assertRegex(short, r"\ANot checked: .*registration.*\n.*0 changes, 1 unchanged")
+        self.assertIn("- deferred\n", self.invoke("plan", verbose=True)[1])
+        document = json.loads(self.invoke("plan", extra=("--json",))[1])
+        self.assertEqual([item["kind"] for item in document], ["=", "-"])
 
     def prepare_verification(self):
         entry = pwd.struct_passwd(("fixture", "x", 1001, 1001, "", "/fixture", "/bin/bash"))

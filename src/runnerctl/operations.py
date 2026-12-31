@@ -38,7 +38,7 @@ from host_engine import (
 from host_engine import (
     operation_lock as _operation_lock,
 )
-from host_engine.output import decorated
+from host_engine.output import Style, decorated, styled
 
 from . import diagnostics, inspection
 from .config import HOST_DECLARATION
@@ -54,6 +54,9 @@ from .model import (
     render_service,
     validate_instances,
 )
+
+NOT_CHECKED = "Not checked: registration, network, services, images and containers."
+"""The short form of the `Unread` items of a plan."""
 
 PODMAN_IMAGE_MISSING = 1
 """`podman image exists` status for an image that is not present."""
@@ -1211,19 +1214,27 @@ def plan(
 ) -> None:
     """Print observable changes and explicitly deferred runtime checks.
 
-    Unchanged items are only counted, unless the invocation is verbose. The
-    JSON list always holds them.
+    Unchanged items are only counted, unless the invocation is verbose. One
+    quiet line then stands for what each plan leaves out: without it, a plan
+    with no change would claim more than it checked. The JSON list always
+    holds each item.
     """
     require_root()
     changes = inspect_policy(instance, platform)
     if as_json:
         print(json.dumps([{"kind": change.kind, "text": change.text} for change in changes]))
     else:
+        color = decorated(sys.stdout)
+        shown = changes
+        if not diagnostics.verbose():
+            shown = [change for change in changes if not isinstance(change, inspection.Unread)]
+            print(styled(NOT_CHECKED, Style.QUIET, color=color))
+
         print(
             render(
-                changes,
+                shown,
                 f"{instance_name} Runner",
-                color=decorated(sys.stdout),
+                color=color,
                 verbose=diagnostics.verbose(),
             )
         )

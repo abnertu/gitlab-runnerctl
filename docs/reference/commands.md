@@ -107,7 +107,8 @@ Each line starts with its kind:
   ~  `reconcile` changes this item.
   =  The item matches the declaration. Only `--verbose` and `--json` show it.
   -  `reconcile` checks this item later or keeps it, or `plan` did not read
-     its content.
+     its content. Only `--verbose` and `--json` show each item that every plan
+     leaves out. Otherwise, one `Not checked` line stands for them.
 
 The last line gives the number of changes and of unchanged items.
 

@@ -19,6 +19,11 @@ from .config import HostPaths
 from .model import RunnerError, gitlab_hostname, render_registration_template, render_service
 
 
+@dataclass(frozen=True)
+class Unread(Change):
+    """A `-` item of what each plan leaves out, so it asks for no attention."""
+
+
 def inspect_account(instance: dict[str, Any]) -> pwd.struct_passwd | None:
     """Validate public account identity without creating accounts or reading passwords."""
     account = instance["account"]
@@ -183,7 +188,7 @@ def _runtime_config(path: Path, uid: int, gid: int | None) -> Change:
     if not matches_metadata(info, gid, 0o600):
         return Change("~", f"reconcile configuration metadata {path}; contents are unobserved")
 
-    return Change(
+    return Unread(
         "-",
         f"configuration metadata matches {path}; policy and registration contents are unobserved",
     )
@@ -438,7 +443,7 @@ def inspect_policy(
             changes.append(pending)
 
     changes.append(
-        Change(
+        Unread(
             "-",
             "runtime checks deferred to reconciliation: password lock, executables, network, GitLab health, services, images and containers",
         )
