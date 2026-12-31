@@ -40,6 +40,8 @@ gitlab-runnerctl converges dedicated rootless Podman GitLab Runner instances on 
 - Name each release tag with the bare version, such as `1.2.3`. If the repo already uses a tag prefix, such as `v`, keep it.
 - `pyproject.toml` holds the only version literal.
 - Use `just release X.Y.Z` to set the version, prepend git-cliff notes, commit and tag locally.
+- Raise the version when a plan is complete or when a change is breaking. The version, the changelog and the tag go on without a release.
+- For now, a pushed tag publishes nothing. The user asks for a release. Then start `Publish Release` on the tag: `gh workflow run publish-release.yml -f tag=vX.Y.Z`.
 - Push the branch and its tag together with `git push --atomic`.
 - Never move a pushed tag. If the release workflow fails, fix it on `main` and run it again with `workflow_dispatch`.
 - `Publish Release` validates the tagged commit itself, because the branch and the tag arrive in one push.
@@ -92,7 +94,7 @@ gitlab-runnerctl converges dedicated rootless Podman GitLab Runner instances on 
 - Run the checks in a workflow on `pull_request` and on `push` to branches.
 - In a workflow with a `paths` filter, include each local action and each reusable workflow that the workflow uses. A change to one of them then starts the workflow.
 - Start each GitHub step name with a verb, such as `Install Dependencies` or `Run Tests`.
-- Run the release in a separate workflow on `push` of tags that match `v*`. GitHub tag filters are globs, such as `[0-9]+.[0-9]+.[0-9]+` and `[0-9]+.[0-9]+.[0-9]+-*`.
+- Run the release in a separate workflow. For now, only `workflow_dispatch` starts it. Its tag trigger is a comment in the file.
 - Check out release jobs with `fetch-depth: 0`, so that the ancestry check sees the default branch.
 
 ## Docs

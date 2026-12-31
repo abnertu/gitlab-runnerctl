@@ -53,3 +53,4 @@ release version:
     git commit -qm "chore(release): v$version"
     git tag -a "v$version" -m "gitlab-runnerctl $version"
     printf 'Tagged v%s. Push with: git push --atomic origin main "v%s"\n' "$version" "$version"
+    printf 'The tag publishes nothing. For a release, run: gh workflow run publish-release.yml -f tag=v%s\n' "$version"
