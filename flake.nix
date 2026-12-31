@@ -3,15 +3,15 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
-    nix-adapter.url = "github:abnertu/nix-adapter?ref=v0.9.0";
-    nix-adapter.inputs.nixpkgs.follows = "nixpkgs";
+    host-engine.url = "github:abnertu/host-engine";
+    host-engine.inputs.nixpkgs.follows = "nixpkgs";
   };
 
   outputs =
     {
       self,
       nixpkgs,
-      nix-adapter,
+      host-engine,
     }:
     let
       supportedSystems = [
@@ -45,7 +45,7 @@
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-          adapter = nix-adapter.packages.${system}.default;
+          adapter = host-engine.packages.${system}.default;
           runnerctl = pkgs.python3Packages.buildPythonApplication {
             pname = "gitlab-runnerctl";
             inherit (project) version;
@@ -74,7 +74,7 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
           runnerctl = self.packages.${system}.runnerctl;
-          adapter = nix-adapter.packages.${system}.default;
+          adapter = host-engine.packages.${system}.default;
           python = pkgs.python3.withPackages (ps: [
             ps.setuptools
             adapter
@@ -313,7 +313,7 @@
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-          adapter = nix-adapter.packages.${system}.default;
+          adapter = host-engine.packages.${system}.default;
         in
         {
           default = pkgs.mkShell {

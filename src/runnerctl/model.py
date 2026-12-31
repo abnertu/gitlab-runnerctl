@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlparse
 
-from nix_adapter import Conflict, ranges_overlap
+from host_engine import Conflict, ranges_overlap
 
 RunnerError = Conflict
 

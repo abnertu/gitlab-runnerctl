@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, cast
 
-from nix_adapter import (
+from host_engine import (
     Change,
     Progress,
     atomic_write,
@@ -33,10 +33,10 @@ from nix_adapter import (
     render,
     subordinate_allocation,
 )
-from nix_adapter import (
+from host_engine import (
     operation_lock as _operation_lock,
 )
-from nix_adapter.io import directory_fd
+from host_engine.io import directory_fd
 
 from . import diagnostics, inspection
 from .config import HOST_DECLARATION
@@ -600,7 +600,7 @@ def _recorded(directory: Path, copy: Path | None) -> tuple[bool, list[Path]]:
     """Whether `directory` holds its root-owned record and nothing else once
     `copy` is gone, and the adapter temporary files that block its removal.
 
-    Another nix-adapter user can be writing such a file, so it is never removed.
+    Another host-engine user can be writing such a file, so it is never removed.
     """
     entries = _entries(directory)
     if entries is None or not _root_file(registry_record(directory)):

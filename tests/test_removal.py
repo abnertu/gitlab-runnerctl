@@ -23,7 +23,7 @@ from typing import cast
 from unittest import mock
 
 import test_inspection as support
-from nix_adapter import remove_subordinate_range
+from host_engine import remove_subordinate_range
 
 from runnerctl import cli, diagnostics, inspection, operations, removal
 from runnerctl.config import PLATFORMS, load_instances

@@ -13,8 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, TypedDict, cast
 
-from nix_adapter import Change, inspect_subordinate_range, regular_file
-from nix_adapter.io import directory_fd
+from host_engine import Change, inspect_subordinate_range, regular_file
+from host_engine.io import directory_fd
 
 from .config import HostPaths
 from .model import RunnerError, gitlab_hostname, render_registration_template, render_service

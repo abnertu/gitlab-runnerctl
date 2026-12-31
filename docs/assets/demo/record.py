@@ -28,7 +28,7 @@ GUEST = MEDIA / "guest"
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "gitlab-runnerctl-demo"
 
 IMAGE_URL = "https://geo.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudimg.qcow2"
-ADAPTER_URL = "https://github.com/abnertu/nix-adapter/archive/{rev}.tar.gz"
+ADAPTER_URL = "https://github.com/abnertu/host-engine/archive/{rev}.tar.gz"
 MEMORY_MIB = 4096
 ENTER = """Type 'source "$RUNNERCTL_DEMO_ENTER"'"""
 TYPED = re.compile(r'Type "(.*)"')
@@ -259,7 +259,7 @@ def build_base(work: Path) -> None:
 def prepare(guest: Guest, sha: str) -> None:
     """The hidden setup: runnerctl of the recorded commit, the endpoint, the declarations."""
     lock = json.loads((REPO / "flake.lock").read_text())
-    adapter = ADAPTER_URL.format(rev=lock["nodes"]["nix-adapter"]["locked"]["rev"])
+    adapter = ADAPTER_URL.format(rev=lock["nodes"]["host-engine"]["locked"]["rev"])
     guest.sh("mkdir -p /tmp/demo/guest /tmp/demo/src")
     source = run("git", "-C", str(REPO), "archive", "--format=tar", sha, capture=True).stdout
     guest.sh("tar -x -C /tmp/demo/src", stdin=source)

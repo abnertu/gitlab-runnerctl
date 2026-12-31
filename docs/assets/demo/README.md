@@ -51,7 +51,7 @@ rm -r "${XDG_CACHE_HOME:-$HOME/.cache}/gitlab-runnerctl-demo"
 
 The hidden setup runs [guest/setup.sh](guest/setup.sh) as root in the guest:
 
-1. It installs runnerctl of the recorded commit into a virtual environment, with the nix-adapter revision of `flake.lock`.
+1. It installs runnerctl of the recorded commit into a virtual environment, with the host-engine revision of `flake.lock`.
 2. It creates a throwaway CA and a server certificate for `gitlab.demo.test`.
 3. It starts [guest/health.py](guest/health.py), which answers each HTTPS GET on the loopback address with 200.
 4. It copies the CA certificate and the declarations of `guest/` to `/etc/runnerctl`.

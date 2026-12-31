@@ -1,23 +1,22 @@
 {
   "nodes": {
-    "nix-adapter": {
+    "host-engine": {
       "inputs": {
         "nixpkgs": [
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1794532044,
-        "narHash": "sha256-kbFlRPa4bXNKAi0fa9I9V8HtLV5CMnNoMsgY9apvABw=",
+        "lastModified": 1798706848,
+        "narHash": "sha256-lQtIpeath+ChOwEwauixDlz+S+dKaEuazR3rt/F0Oew=",
         "owner": "abnertu",
-        "repo": "nix-adapter",
-        "rev": "a0162019857f86084198142a1c64e26301155ac2",
+        "repo": "host-engine",
+        "rev": "4b5b96037d5adca5b67029a1ecdba904585b2941",
         "type": "github"
       },
       "original": {
         "owner": "abnertu",
-        "ref": "v0.9.0",
-        "repo": "nix-adapter",
+        "repo": "host-engine",
         "type": "github"
       }
     },
@@ -39,7 +38,7 @@
     },
     "root": {
       "inputs": {
-        "nix-adapter": "nix-adapter",
+        "host-engine": "host-engine",
         "nixpkgs": "nixpkgs"
       }
     }

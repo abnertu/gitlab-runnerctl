@@ -21,7 +21,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from nix_adapter import ensure_subordinate_range
+from host_engine import ensure_subordinate_range
 
 from runnerctl import cli, inspection, operations
 from runnerctl.config import PLATFORMS, HostPaths, load_instances

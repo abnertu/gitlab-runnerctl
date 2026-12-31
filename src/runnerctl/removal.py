@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from nix_adapter import (
+from host_engine import (
     atomic_write,
     inspect_subordinate_range,
     remove_managed_file,

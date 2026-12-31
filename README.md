@@ -25,7 +25,7 @@ Requirements:
 - Arch Linux or NixOS (see [NixOS](docs/nixos.md));
 - Podman 4.2.0 or later, with aardvark-dns later than 1.10.0;
 - systemd with user managers;
-- Python 3.13 or later, and [nix-adapter](https://github.com/abnertu/nix-adapter) 0.9.0 or later.
+- Python 3.13 or later, and [host-engine](https://github.com/abnertu/host-engine) at the commit that `flake.lock` holds.
 
 Build it with Nix:
 
@@ -34,10 +34,10 @@ nix build "github:abnertu/gitlab-runnerctl"
 ./result/bin/runnerctl --version
 ```
 
-Without Nix, install nix-adapter from its tag first:
+Without Nix, install host-engine from `main` first:
 
 ```bash
-pip install git+https://github.com/abnertu/nix-adapter@v0.9.0
+pip install git+https://github.com/abnertu/host-engine
 pip install git+https://github.com/abnertu/gitlab-runnerctl
 ```
 

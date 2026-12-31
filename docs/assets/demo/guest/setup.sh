@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs as root in the demo guest, from the directory that holds this file.
 # It installs runnerctl, a throwaway CA, a local HTTPS health endpoint and the
-# declarations. Arguments: the runnerctl source directory, the nix-adapter archive URL.
+# declarations. Arguments: the runnerctl source directory, the host-engine archive URL.
 set -euo pipefail
 source=$1 adapter=$2
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
