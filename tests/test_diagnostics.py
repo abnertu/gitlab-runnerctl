@@ -298,7 +298,7 @@ class DiagnosticCliTests(unittest.TestCase):
         self.stack.enter_context(
             mock.patch.object(operations, "inspect_policy", return_value=items)
         )
-        short = "~ changed\n- deferred\nfrontend Runner plan: 1 changes, 1 unchanged.\n"
+        short = "~ changed\n- deferred\nfrontend Runner plan: 1 change, 1 unchanged.\n"
         self.assertEqual(self.invoke("plan")[1], short)
         self.assertEqual(self.invoke("plan", verbose=True)[1], "= kept\n" + short)
         # A program reads the list, so it holds each item in both modes.
