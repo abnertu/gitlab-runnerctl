@@ -12,6 +12,7 @@ import pwd
 import re
 import stat
 import subprocess
+import sys
 import time
 import tomllib
 from collections.abc import Callable
@@ -37,6 +38,7 @@ from host_engine import (
 from host_engine import (
     operation_lock as _operation_lock,
 )
+from host_engine.output import decorated
 
 from . import diagnostics, inspection
 from .config import HOST_DECLARATION
@@ -1221,7 +1223,7 @@ def plan(
             render(
                 changes,
                 f"{instance_name} Runner",
-                color=diagnostics.color_enabled(),
+                color=decorated(sys.stdout),
                 verbose=diagnostics.verbose(),
             )
         )

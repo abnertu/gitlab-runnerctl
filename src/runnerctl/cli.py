@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from host_engine.output import decorated, styled
+
 from . import diagnostics, operations
 from .config import PLATFORMS, detect_platform, load_instances, platform_paths
 from .model import RunnerError, validate_instances
@@ -204,7 +206,7 @@ def _dispatch(args: argparse.Namespace) -> int:
     instances = load_instances(args.config)
     validate_instances(instances)
     if args.command == "validate":
-        print(diagnostics.styled("GitLab Runner configuration is valid", "1;32"))
+        print(styled("GitLab Runner configuration is valid", "1;32", color=decorated(sys.stdout)))
         return 0
 
     platform = platform_paths(args.platform or detect_platform())
