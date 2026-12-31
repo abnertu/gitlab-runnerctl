@@ -14,8 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from host_engine import atomic_write, inspect_subordinate_range, remove_managed_file
-from host_engine.io import directory_fd
+from host_engine import atomic_write, directory_fd, inspect_subordinate_range, remove_managed_file
 
 from . import inspection, operations
 from .config import HostPaths

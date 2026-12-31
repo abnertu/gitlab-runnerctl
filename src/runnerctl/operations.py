@@ -25,6 +25,7 @@ from host_engine import (
     Change,
     Progress,
     atomic_write,
+    directory_fd,
     ensure_directory,
     ensure_subordinate_range,
     inspect_subordinate_range,
@@ -36,7 +37,6 @@ from host_engine import (
 from host_engine import (
     operation_lock as _operation_lock,
 )
-from host_engine.io import directory_fd
 
 from . import diagnostics, inspection
 from .config import HOST_DECLARATION
