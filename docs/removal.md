@@ -106,7 +106,7 @@ The preview, `plan` and the removal error name the file that keeps the directory
 `remove` then fails with `Runner removal left registry certificate directory <path>`.
 To recover:
 
-1. Make sure that no runnerctl, Nacre or other nix-adapter run is active.
+1. Make sure that no runnerctl, Forma or other nix-adapter run is active.
 2. Delete the temporary file that the message names.
 3. Run the command again.
 
