@@ -4,9 +4,10 @@ Declare GitLab Runner instances in TOML. Each instance runs as its own system ac
 
 [![Validate](https://github.com/abnertu/gitlab-runnerctl/actions/workflows/validate-runner-controller.yml/badge.svg?branch=main)](https://github.com/abnertu/gitlab-runnerctl/actions/workflows/validate-runner-controller.yml?query=branch%3Amain) [![Python](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fabnertu%2Fgitlab-runnerctl%2Fmain%2Fpyproject.toml&query=%24.project%5B%27requires-python%27%5D&label=Python&logo=python&logoColor=white&color=3776AB)](https://www.python.org/)
 
-![Validate two instances, plan and reconcile one, plan again, then preview its removal](docs/assets/demo.gif)
+![Show an instance file, its status before and after reconcile, and a plan with no change](docs/assets/demo.gif)
 
-In the recording, a local HTTPS endpoint stands in for GitLab, and no registration runs.
+One file declares a Runner instance, and `reconcile` sets it up. The plan after it has no change.
+In the recording, a local HTTPS server stands in for GitLab, and no registration runs. The manager image comes from a local mirror.
 
 ## What it does
 
