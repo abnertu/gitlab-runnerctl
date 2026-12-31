@@ -1,11 +1,11 @@
 # Record the demo
 
-[record.py](record.py) records the README GIF in a disposable Arch Linux VM.
+[record.py](record.py) records the README GIF in a temporary Arch Linux VM.
 It needs no sudo, and it changes no account, network or service of the host.
 
 | GIF | Tape | Story |
 | --- | --- | --- |
-| `docs/assets/demo.gif` | [demo.tape](demo.tape) | Validate two instances. Plan, reconcile and inspect `frontend`. Plan again. Preview the removal. |
+| `docs/assets/demo.gif` | [demo.tape](demo.tape) | Show an instance file. Show the status before and after `reconcile`. Plan again: no change. |
 
 ## Record
 
@@ -37,7 +37,7 @@ Never run the recorder automatically.
 4. It runs the hidden setup.
 5. It runs the tape in VHS. ffmpeg reduces the GIF to 8 frames each second and 32 colors.
 6. It stops the VM and deletes the disk.
-7. It runs the gates. Then it replaces the GIF.
+7. It runs the [checks](#checks). Then it replaces the GIF.
 
 The base disk is the official Arch Linux cloud image with current packages, Podman and aardvark-dns.
 The recorder checks the downloaded image against its published SHA-256.
@@ -54,28 +54,29 @@ The hidden setup runs [guest/setup.sh](guest/setup.sh) as root in the guest:
 1. It installs runnerctl of the recorded commit into a virtual environment, with the host-engine revision of `flake.lock`.
 2. It creates a throwaway CA and a server certificate for `gitlab.demo.test`.
 3. It starts [guest/health.py](guest/health.py), which answers each HTTPS GET on the loopback address with 200.
-4. It copies the CA certificate and the declarations of `guest/` to `/etc/runnerctl`.
+4. It copies the CA certificate and the instance files of `guest/` to `/etc/runnerctl`.
+5. It starts a local image registry with the manager image, and declares it as the mirror of Docker Hub.
 
 ## Limits of the recording
 
 - No GitLab exists in the guest, and no registration runs. The status shows `registration=absent`.
 - The health endpoint stands in for the GitLab sign-in page. It is a real HTTPS server with a real certificate chain.
-- `reconcile` pulls the manager image from Docker Hub during the recording. Its duration depends on the network.
-- The session defines the alias `rc` on camera, so each later command stays short.
+- `reconcile` pulls the manager image from the local mirror. A first pull from Docker Hub takes longer.
+- Each command plays at its real speed.
 
-## Gates
+## Checks
 
 The first, hidden line of the tape enters the guest over SSH under `script`.
 The transcript is a file on the host. The session writes one status line for each command.
-A gate that fails publishes nothing.
+When a check fails, the recorder publishes nothing.
 
 - **Tape.** The hidden entry line comes first. Each visible typed line is a command of the story in `record.py`.
-- **Statuses.** Each command ended with its expected status. Only the removal preview fails, with status 1.
-- **Story.** The transcript holds each command with its expected output. The first plan lists 18 changes, the second none.
+- **Statuses.** Each command ended with status 0.
+- **Story.** The transcript holds each command with its expected output. The plan lists no change.
 - **Identifiers.** The transcript, without terminal controls, holds none of the patterns below.
-- **Budget.** The GIF is 1200x600, at most 45 seconds and at most 2 MB.
+- **Budget.** The GIF is 1200x600, at most 30 seconds and at most 1.5 MB.
 
-The identifier gate searches for these patterns, with the account and the hostname of the maintainer:
+The identifier check searches for these patterns, with the account and the hostname of the maintainer:
 
 - `-dirty`
 - `/home/<account>` and `C:\Users\<account>`

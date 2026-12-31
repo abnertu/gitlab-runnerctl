@@ -9,4 +9,3 @@ memory = "4g"
 shm_size_bytes = 1073741824
 default_job_image = "docker.io/library/node:22.22.0-bookworm"
 allowed_images = ["docker.io/library/node:*"]
-allowed_services = []

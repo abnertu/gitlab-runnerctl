@@ -1,4 +1,4 @@
-# Shared settings of the demo instances. The hostname resolves only in the guest.
+# Shared settings of the demo instance. The hostname resolves only in the guest.
 provider = "gitlab"
 
 [gitlab]

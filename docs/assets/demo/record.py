@@ -15,7 +15,6 @@ import socket
 import subprocess
 import tempfile
 import time
-import tomllib
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -33,7 +32,7 @@ MEMORY_MIB = 4096
 ENTER = """Type 'source "$RUNNERCTL_DEMO_ENTER"'"""
 TYPED = re.compile(r'Type "(.*)"')
 WIDTH, HEIGHT = 1200, 600
-SECONDS, SIZE = 45, 2_000_000
+SECONDS, SIZE = 30, 1_500_000
 GIF_FILTER = (
     "fps=8,split[a][b];[a]palettegen=max_colors=32:stats_mode=diff[p];"
     "[b][p]paletteuse=dither=none:diff_mode=rectangle"
@@ -77,37 +76,37 @@ class Beat:
     """One typed command and what its output must hold."""
 
     command: str
-    nonzero: bool = False
     # Lines that the output holds, in this order.
     shows: tuple[str, ...] = ()
     # The number of `+` and `~` lines of a plan. None: the beat is no plan.
     changes: int | None = None
 
 
-def story(version: str) -> tuple[Beat, ...]:
-    """The commands of demo.tape, with the output that each must show."""
-    present = (
-        "frontend: account=present, subids=ok, socket=present, service=active,"
-        " container=matches-declaration, registration=absent"
-    )
-
-    return (
-        Beat("runnerctl --version", shows=(f"runnerctl {version}",)),
-        Beat("alias rc='sudo runnerctl -c frontend.toml -c dotnet.toml'"),
-        Beat("rc validate", shows=("GitLab Runner configuration is valid",)),
-        Beat("rc plan frontend", shows=("frontend Runner plan: 18 changes.",), changes=18),
-        Beat("rc reconcile frontend", shows=("frontend: changed",)),
-        Beat("rc status frontend", shows=(present,)),
-        Beat("rc plan frontend", shows=("frontend Runner plan: 0 changes.",), changes=0),
-        Beat(
-            "rc remove frontend",
-            nonzero=True,
-            shows=(
-                "- delete account gitlab-runner-frontend",
-                "rerun with --yes to remove frontend",
-            ),
+RUNNERCTL = "sudo runnerctl -c frontend.toml"
+# The commands of demo.tape, with the output that each must show.
+STORY = (
+    Beat("cat frontend.toml", shows=('name = "demo-frontend-podman"',)),
+    Beat(
+        f"{RUNNERCTL} status frontend",
+        shows=(
+            "frontend: account=missing, subids=missing, socket=missing, service=unavailable,"
+            " container=absent, registration=absent",
         ),
-    )
+    ),
+    Beat(f"{RUNNERCTL} reconcile frontend", shows=("frontend: changed",)),
+    Beat(
+        f"{RUNNERCTL} status frontend",
+        shows=(
+            "frontend: account=present, subids=ok, socket=present, service=active,"
+            " container=matches-declaration, registration=absent",
+        ),
+    ),
+    Beat(
+        f"{RUNNERCTL} plan frontend",
+        shows=("frontend Runner plan: 0 changes, 18 unchanged.",),
+        changes=0,
+    ),
+)
 
 
 def run(
@@ -363,15 +362,15 @@ def identifiers(text: str, account: str, hostname: str) -> list[str]:
 
 
 def check_statuses(status: str, beats: tuple[Beat, ...]) -> None:
-    """Accept only the expected exit status of each typed command."""
+    """Accept only status 0 of each typed command."""
     recorded = [line.split("\t", 1) for line in status.splitlines()]
     # The first prompt of a session writes a line without a command.
     ran = [(command, code) for code, command in recorded if command not in ("", "clear")]
     if [command for command, _ in ran] != [beat.command for beat in beats]:
         raise Rejected("The recorded commands differ from the tape")
 
-    for (command, code), beat in zip(ran, beats, strict=True):
-        if (code != "0") != beat.nonzero:
+    for command, code in ran:
+        if code != "0":
             raise Rejected(f"`{command}` ended with status {code}")
 
 
@@ -432,11 +431,11 @@ def record(work: Path, sha: str) -> Path:
         disk.unlink(missing_ok=True)
 
 
-def check_recording(work: Path, gif: Path, beats: tuple[Beat, ...]) -> None:
+def check_recording(work: Path, gif: Path) -> None:
     """Run the status, story, identifier and budget gates on one run."""
     text = clean((work / "transcript").read_text(errors="replace"))
-    check_statuses((work / "status").read_text(), beats)
-    check_story(text, beats)
+    check_statuses((work / "status").read_text(), STORY)
+    check_story(text, STORY)
     account = pwd.getpwuid(os.getuid()).pw_name
     if identifiers(text, account, socket.gethostname()):
         raise Rejected("A maintainer identifier reached the transcript")
@@ -481,9 +480,7 @@ def parse_args() -> tuple[Path | None, bool]:
 def main() -> None:
     """Record the GIF and publish it only after every gate passes."""
     out, rehearse = parse_args()
-    version: str = tomllib.loads((REPO / "pyproject.toml").read_text())["project"]["version"]
-    beats = story(version)
-    if typed_commands((MEDIA / "demo.tape").read_text()) != [beat.command for beat in beats]:
+    if typed_commands((MEDIA / "demo.tape").read_text()) != [beat.command for beat in STORY]:
         raise Rejected("demo.tape differs from its story")
 
     sha = source_commit(rehearse)
@@ -491,7 +488,7 @@ def main() -> None:
         work = Path(directory)
         try:
             gif = record(work, sha)
-            check_recording(work, gif, beats)
+            check_recording(work, gif)
         finally:
             if out is not None:
                 keep(work, out)

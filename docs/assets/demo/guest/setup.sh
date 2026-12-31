@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs as root in the demo guest, from the directory that holds this file.
-# It installs runnerctl, a throwaway CA, a local HTTPS health endpoint and the
-# declarations. Arguments: the runnerctl source directory, the host-engine archive URL.
+# It installs runnerctl, a throwaway CA, a local HTTPS health endpoint, a local mirror
+# with the manager image and the declarations. Arguments: the runnerctl source directory, the host-engine archive URL.
 set -euo pipefail
 source=$1 adapter=$2
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -42,6 +42,22 @@ systemctl daemon-reload
 systemctl enable --quiet --now demo-health.service
 
 install -m 0644 ca.crt "$here"/*.toml /etc/runnerctl/
+
+# A mirror on the loopback address holds the manager image, so the recorded
+# `reconcile` pulls the image without a download from Docker Hub.
+image=$(/opt/runnerctl/bin/python -c 'from runnerctl.config import MANAGER_IMAGE; print(MANAGER_IMAGE)')
+podman run --quiet --detach --network host --env REGISTRY_HTTP_ADDR=127.0.0.1:5000 \
+  docker.io/library/registry:2.8.3 >/dev/null
+podman pull --quiet "$image" >/dev/null
+podman push --quiet --tls-verify=false --retry 5 "$image" "127.0.0.1:5000/${image#docker.io/}"
+cat >/etc/containers/registries.conf.d/demo-mirror.conf <<'CONF'
+[[registry]]
+location = "docker.io"
+
+[[registry.mirror]]
+location = "127.0.0.1:5000"
+insecure = true
+CONF
 for _ in {1..50}; do
   if curl --cacert ca.crt -fs -o /dev/null https://gitlab.demo.test/users/sign_in; then
     exit 0
