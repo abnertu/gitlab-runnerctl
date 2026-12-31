@@ -92,8 +92,8 @@ These limits apply:
 - A switch to a generation without the units stops and starts each Runner. A rollback to v0.11.0 or older is such a switch.
 - `systemctl stop` of the unit also stops the Runner. The next switch or boot starts a declared instance again. `systemctl start gitlab-runnerctl` does the same.
 - `systemctl isolate` to a target without the unit also stops the Runner. It starts again with `multi-user.target`.
-- A shutdown does not withdraw an instance.
-- With `services.userborn`, `nixos-rebuild boot` does not withdraw an instance: its Runner starts at the next boot. Use `nixos-rebuild switch` to drop it.
+- A shutdown does not run these steps.
+- With `services.userborn`, `nixos-rebuild boot` does not stop a dropped instance: its Runner starts at the next boot. Use `nixos-rebuild switch` to drop it.
 - With `services.userborn`, a new account gets no sub-ID range, so `reconcile` stops. `systemd.sysusers` is not tested.
 
 ## Prune images and cache volumes
@@ -158,4 +158,4 @@ The `nixos` platform refuses these operations before any change:
 - `purge`. A switch or a boot starts a declared instance again. [Drop the instance](#drop-an-instance) or [remove it](#remove-an-instance).
 
 NixOS keeps each UID in `/var/lib/nixos/uid-map`. Keep that directory with `/home` in your backups.
-If an account gets a new UID, its home has a foreign owner, and `reconcile` stops.
+If an account gets a new UID, its home has another owner, and `reconcile` stops.

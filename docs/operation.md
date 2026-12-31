@@ -9,27 +9,26 @@ The PAM session modules of the host, such as `pam_limits` and `pam_umask`, do no
 
 ## Plan
 
-Run `preflight <instance>` before installation or runtime preparation.
-Run `plan <instance>` to list the static policy changes.
+Run `preflight <instance>` to check for conflicts, such as a file of another owner.
+Run `plan <instance>` to do the same check and list the changes.
 [`plan`](reference/commands.md#plan) explains the kind of each line.
 
-These commands inspect account identity, subordinate allocations, public policy and pending markers.
-They run no native runtime command.
-They inspect registration-file metadata without reading registration contents.
-A matching file mode does not establish matching configuration or registration.
-A deferred `-` observation does not claim runtime readiness, and it does not skip reconciliation.
+Both commands read the account, the sub-ID ranges, the managed files and the pending markers. They run no native command.
+They read only the owner and the mode of `config.toml`, because its content holds the token.
+So a plan with no change does not prove that this content, the image and the service match.
+Run `reconcile` to check them.
 
 ## Reconcile
 
 Run `check <instance>` to check the host prerequisites without a change.
-Run `reconcile <instance>` to converge the instance. It does these steps in order:
+Run `reconcile <instance>` to make the instance match its declaration. It does these steps in order:
 
 1. It checks the prerequisites.
 2. It prepares the account, the sub-IDs and the runtime.
-3. It reconciles the trust and the configuration, and removes the CA copies of an [old GitLab host](removal.md#old-gitlab-host).
+3. It updates the CA trust and the configuration, and removes the CA copies of an [old GitLab host](removal.md#old-gitlab-host).
 4. It prepares the user services.
 5. It prepares the manager image.
-6. It converges the Runner service.
+6. It starts the Runner service, or restarts it after a change.
 
 A changed configuration, unit or manager image restarts the service. The manager then has 30 seconds to finish its job.
 Before each start of the manager, the unit removes the job containers of the manager before it, because no new manager continues their jobs.
@@ -39,9 +38,7 @@ A failed removal does not stop the start. The journal of the user unit shows it.
 It prints `<instance>: changed` or `<instance>: unchanged`.
 Before that line, stdout has one `keep` line for each CA copy or directory of an [old GitLab host](removal.md#old-gitlab-host) that stays.
 Each line gives the paths and the reason. `plan` shows the same lines with the kind `-`.
-Reconciliation checks password locks, native commands, networking, GitLab health, services, images and containers.
-It checks static ownership again before any native preparation.
-Restore a missing home of an existing account before reconciliation.
+`reconcile` stops when the home of an existing account is missing. Restore the home first.
 With a declared CA, `reconcile` refuses an existing [registry certificate directory](removal.md#directory-of-an-operator) with other metadata.
 
 A `reconcile` can fail after its first trust, configuration, unit, image or service change. It then leaves a pending marker.
@@ -58,7 +55,8 @@ sudo --preserve-env=GITLAB_RUNNER_TOKEN runnerctl -c frontend.toml register fron
 
 ## Verify and inspect
 
-Run `verify <instance>` to verify the service, the manager image, the socket and a disposable job network.
+Run `verify <instance>` to verify the registration, the service, the manager image, the socket and a temporary job network.
+It fails when the instance has no registration.
 The job network check ignores `/etc/hosts` of the host, as a job container does.
 It retries over IPv4 only after a failed lookup, and it reports that pass.
 
@@ -70,7 +68,7 @@ frontend: account=present, subids=ok, socket=present, service=active, container=
 
 ## Prune images
 
-The pull policy `if-not-present` keeps each image that a job pulls. Old manager and helper images also stay after an upgrade.
+With the pull policy `if-not-present`, each image that a job pulls stays. Old manager and helper images also stay after an upgrade.
 Run `prune-images <instance>` to remove the images that the instance does not declare.
 It keeps these images in the store of the instance:
 
@@ -92,7 +90,7 @@ On NixOS, a weekly timer runs it. See [NixOS](nixos.md#prune-images-and-cache-vo
 
 GitLab Runner keeps two cache volumes for each project, runner and protected state.
 One volume holds the clone in `/builds`. The other volume holds the `cache:` archives in `/cache`.
-GitLab Runner never removes them.
+GitLab Runner does not remove them by itself.
 
 Run `prune-volumes <instance>` to remove each pair of cache volumes that no job changed for the idle time.
 [`--idle-minutes`](reference/commands.md#prune-volumes) sets the idle time.

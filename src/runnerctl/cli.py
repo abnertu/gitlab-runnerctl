@@ -15,7 +15,9 @@ from .model import RunnerError, validate_instances
 from .pruning import IDLE_MINUTES
 
 PACKAGE = "gitlab-runnerctl"
-DESCRIPTION = "Converge dedicated rootless Podman GitLab Runner instances."
+DESCRIPTION = (
+    "Set up GitLab Runner instances, each with its own system account and its own rootless Podman."
+)
 
 
 class VersionAction(argparse.Action):
@@ -71,32 +73,34 @@ It reads only the instance files, the base files and the CA files.""",
     "check": """\
 Check the host prerequisites without a change.""",
     "preflight": """\
-Check the observable static policy before runtime preparation.""",
+Check the account, the sub-ID ranges and the managed files, without a native command.""",
     "plan": """\
-Show the static policy changes and the deferred runtime checks.
+Show the changes to the account, the sub-ID ranges and the managed files.
+
+It does not check the network, the images and the containers. `reconcile` checks them.
 
 Each line starts with its kind:
   +  `reconcile` creates this item.
   ~  `reconcile` changes this item.
   =  The item matches the declaration. Only `--verbose` and `--json` show it.
-  -  The check is deferred to reconciliation, the content is not observed,
-     or `reconcile` keeps the item.
+  -  `reconcile` checks this item later or keeps it, or `plan` did not read
+     its content.
 
 The last line gives the number of changes and of unchanged items.""",
     "reconcile": """\
-Converge the account, sub-IDs, runtime, configuration, image and service.""",
+Make the account, sub-IDs, configuration, image and service match the declaration.""",
     "purge": """\
-Retire the declared services and public policy.
+Stop the instance and remove its unit, its CA copies and its registration template.
 
-Registrations and data stay. The `nixos` platform refuses this command.""",
+The account, the registration and the data stay. The `nixos` platform refuses this command.""",
     "remove": """\
-Preview the complete removal of an instance, or remove it with `--yes`.""",
+Preview the removal of an instance, its data and its runner in GitLab, or do it with `--yes`.""",
     "register": """\
 Register the instance with GitLab.
 
 It takes the token only from GITLAB_RUNNER_TOKEN.""",
     "verify": """\
-Verify the service, manager image, socket and a disposable job network.""",
+Verify the registration, service, manager image, socket and a temporary job network.""",
     "prune-images": """\
 Remove the images that the instance does not declare.
 
@@ -123,7 +127,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--verbose",
         action="store_true",
-        help="show public native command diagnostics on stderr, and the unchanged items "
+        help="show on stderr the output of native commands that print no secret, and the unchanged items "
         "of `plan`; give it before the command",
     )
     parser.add_argument(

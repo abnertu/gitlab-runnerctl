@@ -18,7 +18,7 @@ The [README](../README.md#usage) shows a base file and an instance file. `tests/
 On NixOS, omit `uid` and `subordinate_id_start`. runnerctl then reads both from the host.
 On Arch, only `validate` accepts an instance without them.
 
-runnerctl derives these values. A declaration cannot change them:
+runnerctl sets these values itself. No key changes them:
 
 - The account `gitlab-runner-<instance>` with the home `/home/gitlab-runner-<instance>`.
 - The user unit `gitlab-runner-<instance>.service`.
@@ -37,7 +37,7 @@ On Arch, copy a template into an instance file. Then add `extends`, `uid` and `s
 
 ## Validation
 
-`validate` checks the declarations before any host change:
+`validate` checks the declarations and changes nothing on the host:
 
 ```bash
 runnerctl -c frontend.toml -c dotnet.toml validate

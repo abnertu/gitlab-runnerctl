@@ -2,7 +2,7 @@
 
 ## Verbose output
 
-Use `--verbose` before the command to show public native diagnostics on stderr:
+Use `--verbose` before the command to show the output of the native commands on stderr:
 
 ```bash
 sudo runnerctl -c frontend.toml --verbose reconcile frontend
@@ -10,11 +10,12 @@ sudo runnerctl -c frontend.toml --verbose reconcile frontend
 
 Without `--verbose`, a successful change hides only its routine lines, such as the progress of an image pull.
 Each other line stays visible, so that you see a warning. A successful query prints nothing.
-A failure of a public command retains both streams, including partial timeout output.
-Diagnostics omit command arguments.
-They redact authentication tokens, proxy values and URI credentials.
-The output of registration, Runner verification and unrestricted runtime inspection stays suppressed in both modes.
-Health probes discard HTTP response bodies and ignore the curl startup configuration.
+When a command fails or times out, runnerctl shows its whole stdout and stderr.
+This output names no command arguments.
+runnerctl replaces GitLab Runner tokens, proxy values and the credentials of a URL with `<redacted>`.
+Some commands can print a secret: the registration, the Runner verification and the inspection of the manager container.
+Their output stays hidden in both modes, also after a failure.
+The health check drops the HTTP response body and ignores a `.curlrc` file.
 
 ## Errors
 

@@ -1,5 +1,5 @@
 {
-  description = "Dedicated rootless Podman GitLab Runner manager CLI";
+  description = "Declare GitLab Runner instances in TOML";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";

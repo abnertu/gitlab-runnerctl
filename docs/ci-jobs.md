@@ -7,7 +7,7 @@ A runner runs one job at a time.
 ## Select the runner
 
 Give each job the tags of the runner registration in GitLab.
-The `i3s` runner of `i3s-framework` has the tags `podman`, `dotnet` and `frontend`:
+For a runner with the tags `podman`, `dotnet` and `frontend`:
 
 ```yaml
 default:
@@ -21,7 +21,7 @@ Register the runner with "Run untagged jobs" off, so that it takes only tagged j
 The .NET SDK image has no Node.js.
 Install Node.js and pnpm from pinned release tarballs.
 Check the checksum of each tarball.
-Do not use corepack. pnpm recommends its standalone release for CI.
+Do not use corepack. A pinned release with a checksum needs no other tool.
 
 ```yaml
 .toolchain: &toolchain
@@ -60,17 +60,17 @@ test_core:
     - name: docker.io/library/postgres@sha256:4cc13dede823cab4e05290c7fb3350fb4e599ecabd9b07e6706b5d5e8f5bc929
       alias: postgres
       variables:
-        POSTGRES_USER: i3s_verify
-        POSTGRES_PASSWORD: i3s-verify-only
+        POSTGRES_USER: app_test
+        POSTGRES_PASSWORD: test-only
     - name: docker.io/library/redis@sha256:3cec5b939d7b6a96e3850ba39e841c6304a0f948c1824c720b8e7d4bb94738e5
       alias: redis
-      command: ["redis-server", "--requirepass", "i3s-verify-only"]
+      command: ["redis-server", "--requirepass", "test-only"]
 ```
 
 - The template limits the CPU and the memory of each service.
 - A service starts before the job script, so it cannot read files of the job. Give it fixed values that serve only the test.
 - Reach a service by its alias, such as `postgres:5432`.
-- Another service image fails the job. A runner from the `frontend` or `dotnet` template rejects each service.
+- A job that names another service image fails. A runner from the `frontend` or `dotnet` template rejects each service.
 
 ## Bridge a service to loopback
 

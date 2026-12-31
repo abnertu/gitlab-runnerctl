@@ -1,44 +1,65 @@
 # Removal
 
-`purge` stops an instance and keeps its account and data. `remove` deletes the instance completely.
+`purge` stops an instance and keeps its account and data. `remove` also deletes the data and the runner in GitLab.
+On Arch, `remove` deletes the account too.
 
 ## Purge
 
-Run `purge <instance>` to stop declared services and retire their matching public policy.
-It removes the user unit, enablement links, registration template and declared CA copies.
+Run `purge <instance>` to stop the instance and remove the files that `reconcile` wrote for it:
+the user unit with its links, the registration template and the CA copies.
 It also removes the [registry certificate directory](#registry-certificate-directory) when the rule allows it.
 It stops the service and the Podman socket together, so the manager reports a running job to GitLab as failed.
 It removes each container of a job, running or exited, after the manager stopped.
 It finds them by the label `com.gitlab.gitlab-runner.managed=true`, which GitLab Runner sets. The cache volumes stay.
 If the removal of a job container fails, `purge` fails and keeps its marker. Remove the container as the Runner account with `podman rm --force`.
 Then run `purge` again. `remove` deletes the instance without this step.
-It retains accounts, subordinate allocations, images, cache, volumes and the complete runtime configuration.
+It keeps the account, the sub-ID ranges, the images, the volumes and `config.toml` with the registration.
 
-Stopping the active service can remove its disposable manager through the existing unit commands.
-Purge also stops a unit that waits to restart after its manager exited.
-It refuses that unit while the manager container still runs, or when the unit restarts first. Then run purge again.
+`purge` also stops a unit that waits to restart after its manager exited.
+It refuses that unit while the manager container still runs, or when the unit restarts first. Then run `purge` again.
 It refuses a unit that runs a start or stop command.
-Each container without the label remains untouched.
+A container without the label stays.
 
-Purge refuses foreign ownership, policy drift, unsupported unit overrides and a running orphan manager.
-It needs the existing user bus, Podman 4.8 or later, and initialized default overlay storage with SQLite.
-The default engine runtime and its current-boot readiness marker must already exist.
-Retirement queries use fixed storage and runtime paths with packaged engine settings.
-Purge does not support custom storage layouts.
-It does not prepare missing prerequisites.
+`purge` refuses these conditions:
 
-A `.purge.pending` marker records retirement progress and the original public policy digest.
-Retry failed retirement with the original declaration and required prerequisites.
-Keep the original public CA source available until retirement completes.
-Reconciliation refuses unfinished retirement.
-Preflight and plan report its marker without changing it.
-Purge preserves existing `.reconcile.pending` and `.trust.pending` markers.
-A repeated purge checks the retired runtime state and reports `unchanged`.
+- a file of another owner;
+- a managed file that differs from the declaration;
+- a drop-in or an alias of the user unit;
+- a manager container that runs without its unit.
+
+`purge` needs these parts of the host, and it does not prepare a missing one:
+
+- the user bus of the account;
+- Podman 4.8 or later, started at least once since the boot;
+- the default overlay storage of Podman with its SQLite database. A custom storage location is not supported.
+
+A `.purge.pending` marker records the progress of `purge` and a digest of the declared files.
+After a failure, correct the cause. Then run `purge` again with the same declaration and the same CA file.
+Until `purge` ends, `reconcile` refuses the instance. `preflight` and `plan` report the marker.
+`purge` keeps the markers `.reconcile.pending` and `.trust.pending`.
+A second `purge` prints `unchanged`.
 
 ## Remove
 
-Run `remove <instance>` to preview the complete removal of an instance.
-The preview lists each removal item and changes nothing.
+Run `remove <instance>` to preview the removal of an instance. The preview changes nothing and ends with status 1:
+
+```console
+$ sudo runnerctl -c frontend.toml remove frontend
+- stop the user manager and kill every process of UID 1001 and its sub-UID range 165536:65536, including running containers
+- remove CA copy /etc/ca-certificates/trust-source/anchors/runnerctl-gitlab-runner-frontend.crt
+- remove CA copy /etc/containers/certs.d/gitlab.demo.test/runnerctl-gitlab-runner-frontend.crt
+- remove registry certificate directory /etc/containers/certs.d/gitlab.demo.test
+- refresh host trust
+- remove sub-ID allocation /etc/subuid 165536:65536
+- remove sub-ID allocation /etc/subgid 165536:65536
+- remove linger /var/lib/systemd/linger/gitlab-runner-frontend
+- delete account gitlab-runner-frontend
+- delete group gitlab-runner-frontend
+- delete home /home/gitlab-runner-frontend
+rerun with --yes to remove frontend
+```
+
+This instance has no registration. With one, the preview also lists the runner in GitLab.
 It lists `remove registry certificate directory <path>` only when removal will remove that directory.
 Run `remove <instance> --yes` to remove the instance.
 It prints `<instance>: removed`, or `<instance>: unchanged` when nothing remains.
@@ -48,20 +69,20 @@ Removal does these steps in order:
 2. It kills every process of the Runner UID and its sub-UID range, including running containers.
 3. It deletes the runner in GitLab, and then deletes `config.toml`.
 4. It removes the declared CA copies and the registry certificate directory, and refreshes host trust.
-5. It removes both subordinate allocations.
+5. It removes the sub-ID ranges.
 6. It deletes the account, the linger file, the group and the home.
 
 Step 2 sends SIGTERM first, and SIGKILL after about 15 seconds.
 Removal fails when a process remains after about 30 seconds.
 A zombie process remains until its parent reaps it. The error names each zombie and its parent PID.
 A retry without the account does step 2 again before the GitLab deletion.
-Removal also completes for a partly provisioned instance, without a user bus, runtime configuration or Podman storage.
+Removal also works for an instance that `reconcile` set up only in part.
 
 Removal refuses these conditions before any change:
 
-- a foreign owner of the account name, the UID, the group or the home;
+- another owner of the account name, the UID, the group or the home;
 - an account home that differs from the declaration;
-- a drifted or overlapping subordinate allocation;
+- a sub-ID range that differs from the declaration or overlaps another range;
 - a mount at or under the home;
 - a missing host executable for a step that must run;
 - an invalid registration, unless you pass `--keep-gitlab`.
@@ -106,7 +127,7 @@ The preview, `plan` and the removal error name the file that keeps the directory
 `remove` then fails with `Runner removal left registry certificate directory <path>`.
 To recover:
 
-1. Make sure that no runnerctl, Forma or other host-engine run is active.
+1. Make sure that no runnerctl run and no other host-engine run is active.
 2. Delete the temporary file that the message names.
 3. Run the command again.
 
@@ -117,14 +138,14 @@ Remove an empty one once with `rmdir /etc/containers/certs.d/<host>`.
 `reconcile` prepares the directory as `<containerCertsDirectory>/.runnerctl-staging-<GitLab host>`.
 Then it renames it into place, and refuses when the target already exists.
 To remove the directory, runnerctl first renames it to that staging name. Then it deletes the record and the directory.
-So an interruption leaves only a directory that the next run finds by its record or its name.
+So the next run finds an interrupted directory by its record or its name.
 Only runnerctl writes there, under its lock.
 The next `reconcile` reuses a staging directory that holds at most the record and `.nix-adapter-<hex>` temporary files.
 It deletes those temporary files.
-A withdrawal removes such a staging directory.
+When the directory is no longer needed, runnerctl removes such a staging directory.
 When `reconcile` must create the directory, it refuses a staging directory with other content.
 It then fails with `unexpected registry certificate staging directory`.
-A withdrawal keeps the registry certificate directory instead.
+When the directory is no longer needed, runnerctl keeps it instead.
 `plan` and `reconcile` show `keep registry certificate directory <path>: staging directory <path> blocks its removal`.
 `remove` fails with the same reason. To recover:
 
@@ -168,7 +189,7 @@ After an interruption, the next `reconcile` removes the remaining items.
 When the directory stays, the output names it.
 
 A file `config/certs/<host>.crt` without its registry copy belongs to the operator, and it stays.
-runnerctl keeps both copies when their contents differ, or when one has a foreign owner or type.
+runnerctl keeps both copies when their contents differ, or when one has another owner or is no regular file.
 The output then names both files. Remove by hand each one that no program needs.
 
 `plan` compares the same files and lists the same removals and `keep` lines.
@@ -180,7 +201,7 @@ Run `reconcile` after a host change, before you run one of them.
 
 ## Recover from an interrupted removal
 
-Each step is idempotent. After a failure, correct the cause. Then run `remove <instance> --yes` again.
+A step that runs again does no harm. After a failure, correct the cause. Then run `remove <instance> --yes` again.
 
 ### GitLab rejects the token
 

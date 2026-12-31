@@ -202,7 +202,7 @@ let
 in
 {
   options.services.gitlab-runnerctl = {
-    enable = mkEnableOption "dedicated rootless Podman GitLab Runner instances";
+    enable = mkEnableOption "GitLab Runner instances, each with its own account and its own rootless Podman";
 
     package = mkOption {
       type = types.package;

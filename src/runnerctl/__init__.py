@@ -1,1 +1,1 @@
-"""Manage dedicated rootless Podman GitLab Runner instances."""
+"""Declare GitLab Runner instances in TOML."""

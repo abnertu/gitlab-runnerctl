@@ -1,6 +1,6 @@
 # gitlab-runnerctl
 
-Declare isolated GitLab Runner instances in TOML. Each instance gets one system account and one rootless Podman runtime.
+Declare GitLab Runner instances in TOML. Each instance runs as its own system account in its own rootless Podman.
 
 [![Validate](https://github.com/abnertu/gitlab-runnerctl/actions/workflows/validate-runner-controller.yml/badge.svg?branch=main)](https://github.com/abnertu/gitlab-runnerctl/actions/workflows/validate-runner-controller.yml?query=branch%3Amain) [![Python](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fabnertu%2Fgitlab-runnerctl%2Fmain%2Fpyproject.toml&query=%24.project%5B%27requires-python%27%5D&label=Python&logo=python&logoColor=white&color=3776AB)](https://www.python.org/)
 
@@ -11,12 +11,12 @@ In the recording, a local HTTPS endpoint stands in for GitLab, and no registrati
 ## What it does
 
 - `validate` rejects a wrong declaration before any host change.
-- `plan` lists each change that `reconcile` will make.
-- `reconcile` converges the account, the sub-IDs, the trust, the configuration, the manager image and the service.
+- `plan` lists the changes to the account, the sub-ID ranges and the managed files. `reconcile` checks the network, the image and the service later.
+- `reconcile` makes the account, the sub-ID ranges, the CA trust, the configuration, the manager image and the service match the declaration.
 - Each instance runs one job at a time, as its own account, in its own rootless Podman.
 - `prune-images` removes the job images that an instance does not declare.
 - `prune-volumes` removes the GitLab cache volumes that no job changed for a set time.
-- `remove` previews the complete removal of an instance, and removes it with `--yes`.
+- `remove` previews the removal of an instance, its data and its runner in GitLab. With `--yes`, it removes them.
 
 ## Install
 

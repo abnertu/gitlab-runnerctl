@@ -6,19 +6,24 @@
 usage: runnerctl [-h] [--version] [--verbose] -c FILE [--platform PLATFORM]
                  {validate,check,preflight,plan,reconcile,purge,remove,register,verify,prune-images,prune-volumes,status} ...
 
-Converge dedicated rootless Podman GitLab Runner instances.
+Set up GitLab Runner instances, each with its own system account and its own rootless Podman.
 
 positional arguments:
   {validate,check,preflight,plan,reconcile,purge,remove,register,verify,prune-images,prune-volumes,status}
     validate            Validate the instance declarations.
     check               Check the host prerequisites without a change.
-    preflight           Check the observable static policy before runtime preparation.
-    plan                Show the static policy changes and the deferred runtime checks.
-    reconcile           Converge the account, sub-IDs, runtime, configuration, image and service.
-    purge               Retire the declared services and public policy.
-    remove              Preview the complete removal of an instance, or remove it with `--yes`.
+    preflight           Check the account, the sub-ID ranges and the managed files, without a
+                        native command.
+    plan                Show the changes to the account, the sub-ID ranges and the managed files.
+    reconcile           Make the account, sub-IDs, configuration, image and service match the
+                        declaration.
+    purge               Stop the instance and remove its unit, its CA copies and its registration
+                        template.
+    remove              Preview the removal of an instance, its data and its runner in GitLab, or
+                        do it with `--yes`.
     register            Register the instance with GitLab.
-    verify              Verify the service, manager image, socket and a disposable job network.
+    verify              Verify the registration, service, manager image, socket and a temporary
+                        job network.
     prune-images        Remove the images that the instance does not declare.
     prune-volumes       Remove the cache volume pairs that no job changed for the idle time.
     status              Show the account, sub-IDs, socket, service, container and registration.
@@ -26,8 +31,8 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --version             show the version and exit
-  --verbose             show public native command diagnostics on stderr, and the unchanged items
-                        of `plan`; give it before the command
+  --verbose             show on stderr the output of native commands that print no secret, and the
+                        unchanged items of `plan`; give it before the command
   -c, --config FILE     instance file <instance>.toml, e.g. frontend.toml; repeat per instance; a
                         name starts with a-z and holds at most 18 characters of a-z, 0-9 and -
   --platform PLATFORM   host platform for executable paths: arch or nixos; detected from /etc/os-
@@ -79,7 +84,7 @@ options:
 ```text
 usage: runnerctl preflight [-h] instance
 
-Check the observable static policy before runtime preparation.
+Check the account, the sub-ID ranges and the managed files, without a native command.
 
 positional arguments:
   instance    name of a declared instance
@@ -93,14 +98,16 @@ options:
 ```text
 usage: runnerctl plan [-h] [--json] instance
 
-Show the static policy changes and the deferred runtime checks.
+Show the changes to the account, the sub-ID ranges and the managed files.
+
+It does not check the network, the images and the containers. `reconcile` checks them.
 
 Each line starts with its kind:
   +  `reconcile` creates this item.
   ~  `reconcile` changes this item.
   =  The item matches the declaration. Only `--verbose` and `--json` show it.
-  -  The check is deferred to reconciliation, the content is not observed,
-     or `reconcile` keeps the item.
+  -  `reconcile` checks this item later or keeps it, or `plan` did not read
+     its content.
 
 The last line gives the number of changes and of unchanged items.
 
@@ -117,7 +124,7 @@ options:
 ```text
 usage: runnerctl reconcile [-h] instance
 
-Converge the account, sub-IDs, runtime, configuration, image and service.
+Make the account, sub-IDs, configuration, image and service match the declaration.
 
 positional arguments:
   instance    name of a declared instance
@@ -131,9 +138,9 @@ options:
 ```text
 usage: runnerctl purge [-h] instance
 
-Retire the declared services and public policy.
+Stop the instance and remove its unit, its CA copies and its registration template.
 
-Registrations and data stay. The `nixos` platform refuses this command.
+The account, the registration and the data stay. The `nixos` platform refuses this command.
 
 positional arguments:
   instance    name of a declared instance
@@ -147,7 +154,7 @@ options:
 ```text
 usage: runnerctl remove [-h] [--yes] [--keep-gitlab] instance
 
-Preview the complete removal of an instance, or remove it with `--yes`.
+Preview the removal of an instance, its data and its runner in GitLab, or do it with `--yes`.
 
 positional arguments:
   instance       name of a declared instance
@@ -179,7 +186,7 @@ options:
 ```text
 usage: runnerctl verify [-h] instance
 
-Verify the service, manager image, socket and a disposable job network.
+Verify the registration, service, manager image, socket and a temporary job network.
 
 positional arguments:
   instance    name of a declared instance
