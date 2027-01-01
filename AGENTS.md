@@ -2,6 +2,11 @@
 
 gitlab-runnerctl is a command that sets up GitLab Runner instances on an Arch Linux or NixOS host. The operator of the host runs it as root. Each instance runs as its own system account in its own rootless Podman.
 
+## Scope
+
+- Build only the parts that the user named. A part is a command, an option, a package, a tool or a guide.
+- Write each part that a review finding or your own idea asks for as a question to the user. Do not build it. A project otherwise grows beyond its purpose.
+
 ## Runtime contracts
 
 - `register` takes the token only through `GITLAB_RUNNER_TOKEN`.
@@ -54,6 +59,7 @@ gitlab-runnerctl is a command that sets up GitLab Runner instances on an Arch Li
 ## Validation
 
 - Load the `code-quality` skill before you change code.
+- Prove a result on the program that the user runs, in its version. A test with another copy can pass while the program of the user fails.
 - Validate with `nix flake check`. It runs the unit tests, pyright, the module test, and the formatter and linter of each language.
 - Format the files with `nix fmt`. It also applies the safe lint fixes.
 - Run `just docs` after you change a module option, a command of `cli.py` or a key of `SCHEMA` in `config.py`. It writes `docs/reference/`, and `nix flake check` fails while that directory is stale.
