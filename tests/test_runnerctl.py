@@ -1301,7 +1301,7 @@ class ReconcileTests(unittest.TestCase):
 
     def test_creation_refuses_a_staging_temporary_name_that_is_not_a_root_file(self) -> None:
         directory = self.with_ca()
-        name = ".nix-adapter-" + "0" * 32
+        name = ".host-engine-" + "0" * 32
         for kind in ("foreign file", "directory"):
             with self.subTest(kind=kind):
                 staging = operations.registry_staging(directory)
@@ -1331,7 +1331,7 @@ class ReconcileTests(unittest.TestCase):
 
     def test_reconcile_cleans_adapter_temporary_files_in_its_staging(self) -> None:
         directory = self.with_ca()
-        staging = self.staging(directory, ".nix-adapter-" + "0" * 32)
+        staging = self.staging(directory, ".host-engine-" + "0" * 32)
         self.quiet()
         self.assertEqual(
             sorted(path.name for path in directory.iterdir()),

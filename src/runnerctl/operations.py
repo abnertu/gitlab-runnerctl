@@ -540,7 +540,7 @@ def registry_staging(directory: Path) -> Path:
     return directory.parent / f"{REGISTRY_STAGING}{directory.name}"
 
 
-ADAPTER_TEMPORARY = re.compile(r"\.nix-adapter-[0-9a-f]{32}")
+ADAPTER_TEMPORARY = re.compile(r"\.host-engine-[0-9a-f]{32}")
 """The name of a temporary file that `atomic_write` leaves after a crash."""
 
 RENAME_NOREPLACE = 1

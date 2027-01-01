@@ -462,7 +462,7 @@ class InspectionCliTests(unittest.TestCase):
 
     def test_plan_names_an_adapter_temporary_file_that_keeps_the_directory(self):
         self.ready()
-        temporary = ".nix-adapter-" + "0" * 32
+        temporary = ".host-engine-" + "0" * 32
         directory = self.recorded_directory(temporary)
         changes = self.planned()
         blocker = (

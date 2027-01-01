@@ -644,7 +644,7 @@ class RemovalTests(unittest.TestCase):
 
     def test_adapter_temporary_file_keeps_the_registry_directory(self):
         host = self.host(certificates="created")
-        temporary = host.directory / (".nix-adapter-" + "0" * 32)
+        temporary = host.directory / (".host-engine-" + "0" * 32)
         host.f.owned(temporary, b"partial fixture copy\n", 0o600)
         host.root_owned.add(temporary)
         blocker = (
@@ -681,7 +681,7 @@ class RemovalTests(unittest.TestCase):
 
     def test_keeps_an_operator_file_with_the_adapter_prefix(self):
         host = self.host(certificates="created")
-        notes = host.directory / ".nix-adapter-notes"
+        notes = host.directory / ".host-engine-notes"
         host.f.owned(notes, b"operator notes\n", 0o644)
         host.root_owned.add(notes)
         output, _ = host.invoke("--yes")
@@ -772,7 +772,7 @@ class RemovalTests(unittest.TestCase):
     def appearing(self, *, late):
         """Remove while another program adds a file: before the rename, or `late` after it."""
         host = self.host(certificates="created")
-        added = host.directory / (".nix-adapter-" + "0" * 32)
+        added = host.directory / (".host-engine-" + "0" * 32)
         staging = operations.registry_staging(host.directory)
         libc, unlink = ctypes.CDLL(None, use_errno=True), os.unlink
 

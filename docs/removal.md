@@ -119,7 +119,7 @@ The directory stays in these cases:
 - it existed before `reconcile`;
 - it holds an operator file;
 - it holds the CA copy of another instance with the same GitLab host;
-- it holds a `.nix-adapter-<hex>` temporary file;
+- it holds a `.host-engine-<hex>` temporary file;
 - its staging directory holds other content.
 
 Another program that uses host-engine can be writing such a temporary file, so runnerctl never removes it.
@@ -140,7 +140,7 @@ Then it renames it into place, and refuses when the target already exists.
 To remove the directory, runnerctl first renames it to that staging name. Then it deletes the record and the directory.
 So the next run finds an interrupted directory by its record or its name.
 Only runnerctl writes there, under its lock.
-The next `reconcile` reuses a staging directory that holds at most the record and `.nix-adapter-<hex>` temporary files.
+The next `reconcile` reuses a staging directory that holds at most the record and `.host-engine-<hex>` temporary files.
 It deletes those temporary files.
 When the directory is no longer needed, runnerctl removes such a staging directory.
 When `reconcile` must create the directory, it refuses a staging directory with other content.
